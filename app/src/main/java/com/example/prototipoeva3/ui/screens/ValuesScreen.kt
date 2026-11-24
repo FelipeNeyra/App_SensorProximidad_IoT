@@ -33,12 +33,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +51,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.prototipoeva3.R
+import com.example.prototipoeva3.bluetooth.AndroidBleScanner
+import com.example.prototipoeva3.bluetooth.ARDUINO_SERVICE_UUID
+import com.example.prototipoeva3.bluetooth.BleScanner
+import com.example.prototipoeva3.bluetooth.BleMessageKey
+import com.example.prototipoeva3.bluetooth.BleScanState
+import com.example.prototipoeva3.bluetooth.BleScanStatus
+import com.example.prototipoeva3.bluetooth.canStartBleScan
+import com.example.prototipoeva3.bluetooth.normalizeServiceUuid
+import com.example.prototipoeva3.bluetooth.reduceScanState
 import com.example.prototipoeva3.parking.FirebaseParkingRepository
 import com.example.prototipoeva3.parking.ParkingRepository
 import kotlinx.coroutines.launch
@@ -56,6 +67,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun ValuesScreen(
     onBack: () -> Unit,
+    bleScanner: BleScanner,
     modifier: Modifier = Modifier,
     parkingRepository: ParkingRepository = remember { FirebaseParkingRepository() },
 ) {
@@ -66,6 +78,8 @@ fun ValuesScreen(
     var parkingNote by remember { mutableStateOf("") }
     var saveStatusMessage by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
+    var serviceUuid by rememberSaveable { mutableStateOf(ARDUINO_SERVICE_UUID) }
+    var bleScanState by remember { mutableStateOf(BleScanState()) }
 
     // Tracking states for abrupt distance reduction detection (< 1 second)
     var dragStartDistance by remember { mutableFloatStateOf(50f) }
@@ -103,6 +117,23 @@ fun ValuesScreen(
     val defaultSavedSuccessPattern = stringResource(R.string.saved_firestore_success, "")
     val defaultSavedSuddenChangePattern = stringResource(R.string.saved_sudden_change_success, "")
 
+    val bleMessage = when (com.example.prototipoeva3.bluetooth.visibleConnectionMessage(bleScanState)) {
+        BleMessageKey.Idle -> null
+        BleMessageKey.Searching -> stringResource(R.string.ble_searching_status)
+        BleMessageKey.DeviceFound -> stringResource(R.string.ble_found_status)
+        BleMessageKey.NoResults -> stringResource(R.string.ble_no_results_status)
+        BleMessageKey.Expired -> stringResource(R.string.ble_expired_status)
+        BleMessageKey.Cancelled -> stringResource(R.string.ble_cancelled_status)
+        BleMessageKey.PermissionDenied -> stringResource(R.string.ble_permissions_status)
+        BleMessageKey.BluetoothUnavailable -> stringResource(R.string.ble_unavailable_status)
+        BleMessageKey.InvalidUuid -> stringResource(R.string.ble_invalid_uuid_status)
+        BleMessageKey.Error -> stringResource(R.string.ble_error_status)
+    }
+
+    DisposableEffect(bleScanner) {
+        onDispose { bleScanner.stopScan() }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -136,12 +167,86 @@ fun ValuesScreen(
             }
 
             // Center content: Title & Traffic light
-            Text(
-                text = stringResource(R.string.values_title),
+                Text(
+                    text = stringResource(R.string.values_title),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
-            )
+                )
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.ble_connection_section_title),
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF0D47A1),
+                    )
+                    OutlinedTextField(
+                        value = serviceUuid,
+                        onValueChange = { serviceUuid = it },
+                        label = { Text(stringResource(R.string.ble_uuid_label)) },
+                        placeholder = { Text(stringResource(R.string.ble_uuid_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = {
+                            val uuidResult = normalizeServiceUuid(serviceUuid)
+                            when (
+                                val validation = canStartBleScan(
+                                    permissionsGranted = bleScanner.hasRequiredPermissions(),
+                                    bluetoothAvailable = bleScanner.isBluetoothAvailable(),
+                                    serviceUuid = uuidResult,
+                                )
+                            ) {
+                                com.example.prototipoeva3.bluetooth.BleScanValidation.Ready -> {
+                                    bleScanner.startScan(serviceUuid) { event ->
+                                        bleScanState = reduceScanState(bleScanState, event)
+                                    }
+                                }
+                                com.example.prototipoeva3.bluetooth.BleScanValidation.InvalidUuid ->
+                                    bleScanState = bleScanState.copy(status = BleScanStatus.InvalidUuid)
+                                com.example.prototipoeva3.bluetooth.BleScanValidation.MissingPermissions ->
+                                    bleScanState = bleScanState.copy(status = BleScanStatus.PermissionDenied)
+                                com.example.prototipoeva3.bluetooth.BleScanValidation.BluetoothUnavailable ->
+                                    bleScanState = bleScanState.copy(status = BleScanStatus.BluetoothUnavailable)
+                            }
+                        },
+                        enabled = bleScanState.status != BleScanStatus.Scanning,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.ble_search_action))
+                    }
+                    if (bleMessage != null) {
+                        Text(
+                            text = bleMessage,
+                            color = if (bleScanState.status == BleScanStatus.DeviceFound) {
+                                Color(0xFF2E7D32)
+                            } else {
+                                Color(0xFF0D47A1)
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    bleScanState.devices.forEach { device ->
+                        Text(
+                            text = stringResource(
+                                R.string.ble_device_format,
+                                device.name ?: "BLE",
+                                device.address,
+                            ),
+                            color = Color.DarkGray,
+                        )
+                    }
+                }
+            }
 
             // Traffic light housing (Red, Yellow, Green)
             Surface(

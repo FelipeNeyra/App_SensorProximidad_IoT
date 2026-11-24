@@ -1,5 +1,7 @@
 package com.example.prototipoeva3.ui.screens
 
+import android.Manifest
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +20,7 @@ import com.example.prototipoeva3.R
 fun PermissionBlockedScreen(
     isIndefinite: Boolean,
     isInitialRequest: Boolean,
+    deniedPermissions: Set<String> = emptySet(),
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -39,6 +42,14 @@ fun PermissionBlockedScreen(
                 }
             )
         )
+        if (deniedPermissions.isNotEmpty()) {
+            Text(
+                stringResource(
+                    R.string.permission_missing_details,
+                    deniedPermissions.joinToString(", ") { permissionLabel(it) },
+                ),
+            )
+        }
         if (isIndefinite) {
             Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.permission_open_settings))
@@ -57,4 +68,13 @@ fun PermissionBlockedScreen(
             }
         }
     }
+}
+
+private fun permissionLabel(permission: String): String = when (permission) {
+    Manifest.permission.BLUETOOTH_SCAN -> "Bluetooth BLE (buscar dispositivos)"
+    Manifest.permission.BLUETOOTH_CONNECT -> "Bluetooth BLE (conectar dispositivos)"
+    Manifest.permission.ACCESS_FINE_LOCATION,
+    Manifest.permission.ACCESS_COARSE_LOCATION -> "ubicación para Bluetooth en Android antiguo"
+    Manifest.permission.NEARBY_WIFI_DEVICES -> "dispositivos Wi-Fi cercanos"
+    else -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) permission else "permiso requerido"
 }

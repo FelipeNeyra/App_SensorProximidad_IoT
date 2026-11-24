@@ -40,6 +40,7 @@ import com.example.prototipoeva3.auth.canEnterProtectedScreens
 import com.example.prototipoeva3.auth.canSubmit
 import com.example.prototipoeva3.auth.messageForAuthState
 import com.example.prototipoeva3.auth.validateCredentials
+import com.example.prototipoeva3.bluetooth.AndroidBleScanner
 import com.example.prototipoeva3.permissions.PermissionState
 import com.example.prototipoeva3.permissions.nextPermissionState
 import com.example.prototipoeva3.permissions.permissionsToRequest
@@ -92,6 +93,7 @@ class MainActivity : ComponentActivity() {
                 val snackbarHostState = remember { SnackbarHostState() }
                 val coroutineScope = rememberCoroutineScope()
                 val connectivityMonitor = remember { ConnectivityMonitor(this) }
+                val bleScanner = remember { AndroidBleScanner(this) }
                 var connectivityState by remember {
                     mutableStateOf(connectivityMonitor.currentState())
                 }
@@ -246,6 +248,7 @@ class MainActivity : ComponentActivity() {
                             isIndefinite = permissionState is PermissionState.BlockedIndefinitely,
                             isInitialRequest = permissionState is PermissionState.Requesting &&
                                 !permissionState.isRetry,
+                            deniedPermissions = deniedPermissions,
                             onRetry = { permissionPhase = PHASE_RETRY_REQUEST },
                             onOpenSettings = {
                                 val intent = Intent(
@@ -416,6 +419,7 @@ class MainActivity : ComponentActivity() {
 
                                 AppScreen.VALUES -> ValuesScreen(
                                     onBack = { currentScreenName = AppScreen.CONFIGURATION.name },
+                                    bleScanner = bleScanner,
                                     modifier = Modifier.fillMaxSize().padding(innerPadding),
                                 )
                             }

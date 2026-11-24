@@ -1,9 +1,10 @@
 <resources>
     <string name="app_name">PrototipoEVA3</string>
     <string name="permission_request_title">Permisos necesarios</string>
-    <string name="permission_request_message">Android solicitará permiso para acceder a dispositivos Wi-Fi cercanos. Se necesita para la función Wi-Fi del prototipo; la autenticación necesita Internet, que Android concede como permiso normal al instalar.</string>
-    <string name="permission_denied_message">No se concedió el permiso de Wi-Fi cercano. La aplicación permanece abierta; esta función no estará disponible. Puedes volver a solicitarlo.</string>
-    <string name="permission_blocked_indefinitely_message">Tras más de dos rechazos o una denegación permanente, Android ya no permite solicitar el permiso de Wi-Fi cercano. La aplicación permanece abierta; habilítalo manualmente en Ajustes para usar esta función.</string>
+    <string name="permission_request_message">Android solicitará permisos para Bluetooth BLE y dispositivos Wi-Fi cercanos. Son necesarios para buscar el Arduino UNO R4 WiFi y usar la conectividad del prototipo.</string>
+    <string name="permission_denied_message">Se denegó uno o más permisos necesarios para Bluetooth BLE o dispositivos Wi-Fi cercanos. La aplicación permanece abierta, pero esas funciones no estarán disponibles. Puedes volver a solicitar los permisos.</string>
+    <string name="permission_blocked_indefinitely_message">Android ya no permite solicitar automáticamente uno o más permisos de Bluetooth BLE o dispositivos Wi-Fi cercanos. La aplicación permanece abierta; habilítalos manualmente en Ajustes para buscar el Arduino.</string>
+    <string name="permission_missing_details">Permisos pendientes: %s</string>
     <string name="permission_retry">Volver a solicitar permisos</string>
     <string name="permission_request_action">Solicitar permiso</string>
     <string name="permission_open_settings">Abrir ajustes de la aplicación</string>
@@ -42,6 +43,20 @@
     <string name="bluetooth_request">Bluetooth: Solicitar permiso / Habilitar</string>
     <string name="wifi_granted">Wi-Fi: Permiso concedido (Activo)</string>
     <string name="wifi_request">Wi-Fi: Solicitar permiso / Habilitar</string>
+    <string name="ble_connection_section_title">Conexión con Arduino BLE</string>
+    <string name="ble_uuid_label">UUID del servicio Arduino</string>
+    <string name="ble_uuid_hint">Ej. 19b10000-e8f2-537e-4f6c-d104768a1214</string>
+    <string name="ble_search_action">Buscar Arduino</string>
+    <string name="ble_searching_status">Buscando Arduino por UUID (máximo 1 minuto)...</string>
+    <string name="ble_found_status">Arduino encontrado. Conexión GATT aún no validada.</string>
+    <string name="ble_no_results_status">No se encontró un Arduino con ese UUID.</string>
+    <string name="ble_expired_status">La búsqueda finalizó al cumplirse 1 minuto.</string>
+    <string name="ble_cancelled_status">Búsqueda cancelada.</string>
+    <string name="ble_invalid_uuid_status">Ingresa un UUID de servicio válido.</string>
+    <string name="ble_permissions_status">Faltan permisos Bluetooth BLE para buscar.</string>
+    <string name="ble_unavailable_status">Bluetooth BLE no está disponible o está desactivado.</string>
+    <string name="ble_error_status">No fue posible iniciar la búsqueda BLE.</string>
+    <string name="ble_device_format">Dispositivo: %1$s (%2$s)</string>
 
     <!-- Firestore & Parking Simulation -->
     <string name="auto_save_label">Guardar automáticamente en Firestore</string>

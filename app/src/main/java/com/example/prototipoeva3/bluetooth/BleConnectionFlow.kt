@@ -1,0 +1,138 @@
+package com.example.prototipoeva3.bluetooth
+
+import java.util.UUID
+
+private const val DEFAULT_SCAN_DURATION_MILLIS = 60_000L
+
+const val ARDUINO_SERVICE_UUID = "19b10000-e8f2-537e-4f6c-d104768a1214"
+const val ARDUINO_COMMAND_CHARACTERISTIC_UUID = "19b10001-e8f2-537e-4f6c-d104768a1214"
+
+/** Datos independientes de Android para un periférico BLE encontrado. */
+data class FoundBleDevice(
+    val address: String,
+    val name: String?,
+)
+
+sealed interface BleScanValidation {
+    data object Ready : BleScanValidation
+    data object InvalidUuid : BleScanValidation
+    data object MissingPermissions : BleScanValidation
+    data object BluetoothUnavailable : BleScanValidation
+}
+
+enum class BleScanStatus {
+    Idle,
+    Scanning,
+    DeviceFound,
+    NoResults,
+    Expired,
+    Cancelled,
+    PermissionDenied,
+    BluetoothUnavailable,
+    InvalidUuid,
+    Error,
+}
+
+enum class BleMessageKey {
+    Idle,
+    Searching,
+    DeviceFound,
+    NoResults,
+    Expired,
+    Cancelled,
+    PermissionDenied,
+    BluetoothUnavailable,
+    InvalidUuid,
+    Error,
+}
+
+data class BleScanState(
+    val status: BleScanStatus = BleScanStatus.Idle,
+    val serviceUuid: String? = null,
+    val devices: List<FoundBleDevice> = emptyList(),
+    val deadlineMillis: Long? = null,
+)
+
+sealed interface BleScanEvent {
+    data class Started(val serviceUuid: String, val deadlineMillis: Long) : BleScanEvent
+    data class DeviceReported(val device: FoundBleDevice) : BleScanEvent
+    data object SearchCompleted : BleScanEvent
+    data object SearchExpired : BleScanEvent
+    data object SearchCancelled : BleScanEvent
+    data object PermissionDenied : BleScanEvent
+    data object BluetoothUnavailable : BleScanEvent
+    data object SearchError : BleScanEvent
+}
+
+/** Normaliza un UUID de servicio sin acceder a Android ni a la interfaz. */
+fun normalizeServiceUuid(input: String): Result<String> = runCatching {
+    UUID.fromString(input.trim()).toString().lowercase()
+}
+
+/** Valida todas las condiciones necesarias antes de iniciar el escaneo BLE. */
+fun canStartBleScan(
+    permissionsGranted: Boolean,
+    bluetoothAvailable: Boolean,
+    serviceUuid: Result<String>,
+): BleScanValidation = when {
+    !permissionsGranted -> BleScanValidation.MissingPermissions
+    !bluetoothAvailable -> BleScanValidation.BluetoothUnavailable
+    serviceUuid.isFailure -> BleScanValidation.InvalidUuid
+    else -> BleScanValidation.Ready
+}
+
+/** Devuelve el límite de una búsqueda, que por defecto es de un minuto. */
+fun scanDeadline(
+    startMillis: Long,
+    durationMillis: Long = DEFAULT_SCAN_DURATION_MILLIS,
+): Long = startMillis + durationMillis
+
+fun hasScanExpired(nowMillis: Long, deadlineMillis: Long): Boolean =
+    nowMillis >= deadlineMillis
+
+/** Conserva un solo resultado por dirección BLE. */
+fun addUniqueDevice(
+    devices: List<FoundBleDevice>,
+    device: FoundBleDevice,
+): List<FoundBleDevice> = if (devices.any { it.address == device.address }) {
+    devices
+} else {
+    devices + device
+}
+
+/** Reduce eventos del scanner a estados que la interfaz puede representar. */
+fun reduceScanState(
+    state: BleScanState,
+    event: BleScanEvent,
+): BleScanState = when (event) {
+    is BleScanEvent.Started -> BleScanState(
+        status = BleScanStatus.Scanning,
+        serviceUuid = event.serviceUuid,
+        deadlineMillis = event.deadlineMillis,
+    )
+    is BleScanEvent.DeviceReported -> state.copy(
+        status = BleScanStatus.DeviceFound,
+        devices = addUniqueDevice(state.devices, event.device),
+    )
+    BleScanEvent.SearchCompleted -> state.copy(
+        status = if (state.devices.isEmpty()) BleScanStatus.NoResults else BleScanStatus.DeviceFound,
+    )
+    BleScanEvent.SearchExpired -> state.copy(status = BleScanStatus.Expired)
+    BleScanEvent.SearchCancelled -> state.copy(status = BleScanStatus.Cancelled)
+    BleScanEvent.PermissionDenied -> state.copy(status = BleScanStatus.PermissionDenied)
+    BleScanEvent.BluetoothUnavailable -> state.copy(status = BleScanStatus.BluetoothUnavailable)
+    BleScanEvent.SearchError -> state.copy(status = BleScanStatus.Error)
+}
+
+fun visibleConnectionMessage(state: BleScanState): BleMessageKey = when (state.status) {
+    BleScanStatus.Idle -> BleMessageKey.Idle
+    BleScanStatus.Scanning -> BleMessageKey.Searching
+    BleScanStatus.DeviceFound -> BleMessageKey.DeviceFound
+    BleScanStatus.NoResults -> BleMessageKey.NoResults
+    BleScanStatus.Expired -> BleMessageKey.Expired
+    BleScanStatus.Cancelled -> BleMessageKey.Cancelled
+    BleScanStatus.PermissionDenied -> BleMessageKey.PermissionDenied
+    BleScanStatus.BluetoothUnavailable -> BleMessageKey.BluetoothUnavailable
+    BleScanStatus.InvalidUuid -> BleMessageKey.InvalidUuid
+    BleScanStatus.Error -> BleMessageKey.Error
+}
