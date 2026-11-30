@@ -100,7 +100,7 @@ Las tareas están ordenadas por dependencia. Cada tarea debe poder completarse e
   **RF:** RF-1, RF-2, RF-3, RF-4, RF-5, RF-6.
   **Hecho cuando:** `testDebugUnitTest` y la compilación debug finalizan exitosamente.
 
-- [ ] **T23. Realizar comprobación manual con UNO R4 WiFi** — Con permisos concedidos, buscar usando el UUID del servicio, verificar resultado antes de un minuto y repetir con UUID inválido, sin dispositivo y con permisos denegados.
+- [x] **T23. Realizar comprobación manual con UNO R4 WiFi** — Con permisos concedidos, buscar usando el UUID del servicio, verificar resultado antes de un minuto y repetir con UUID inválido, sin dispositivo y con permisos denegados.
   **RF:** RF-1, RF-2, RF-3, RF-4, RF-5, RF-6.
   **Hecho cuando:** Se registran evidencias de los estados encontrado, no encontrado, expirado, UUID inválido y bloqueo por permisos, sin validar todavía GATT ni datos de sensores.
 

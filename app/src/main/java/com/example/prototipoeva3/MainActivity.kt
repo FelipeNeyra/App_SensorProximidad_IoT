@@ -41,6 +41,7 @@ import com.example.prototipoeva3.auth.canSubmit
 import com.example.prototipoeva3.auth.messageForAuthState
 import com.example.prototipoeva3.auth.validateCredentials
 import com.example.prototipoeva3.bluetooth.AndroidBleScanner
+import com.example.prototipoeva3.bluetooth.AndroidBleIoT
 import com.example.prototipoeva3.permissions.PermissionState
 import com.example.prototipoeva3.permissions.nextPermissionState
 import com.example.prototipoeva3.permissions.permissionsToRequest
@@ -94,6 +95,7 @@ class MainActivity : ComponentActivity() {
                 val coroutineScope = rememberCoroutineScope()
                 val connectivityMonitor = remember { ConnectivityMonitor(this) }
                 val bleScanner = remember { AndroidBleScanner(this) }
+                val bleIoT = remember { AndroidBleIoT(this) }
                 var connectivityState by remember {
                     mutableStateOf(connectivityMonitor.currentState())
                 }
@@ -420,6 +422,7 @@ class MainActivity : ComponentActivity() {
                                 AppScreen.VALUES -> ValuesScreen(
                                     onBack = { currentScreenName = AppScreen.CONFIGURATION.name },
                                     bleScanner = bleScanner,
+                                    bleIoT = bleIoT,
                                     modifier = Modifier.fillMaxSize().padding(innerPadding),
                                 )
                             }

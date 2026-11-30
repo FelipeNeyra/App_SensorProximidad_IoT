@@ -57,6 +57,36 @@
     <string name="ble_unavailable_status">Bluetooth BLE no está disponible o está desactivado.</string>
     <string name="ble_error_status">No fue posible iniciar la búsqueda BLE.</string>
     <string name="ble_device_format">Dispositivo: %1$s (%2$s)</string>
+    <string name="control_connection_not_connected">Arduino no conectado.</string>
+    <string name="control_connection_connecting">Conectando con Arduino...</string>
+    <string name="control_connection_discovering">Descubriendo servicios del Arduino...</string>
+    <string name="control_connection_ready">Arduino conectado y listo para recibir tramas.</string>
+    <string name="control_connection_error">No fue posible preparar la conexión con Arduino.</string>
+    <string name="control_select_device">Seleccionar Arduino</string>
+    <string name="control_selected_device">Arduino seleccionado: %s</string>
+    <string name="control_connect_action">Conectar</string>
+    <string name="control_disconnect_action">Desconectar</string>
+    <string name="control_panel_title">Enviar control al Arduino</string>
+    <string name="control_command_label">Comando (hex)</string>
+    <string name="control_command_hint">10 o 11</string>
+    <string name="control_value_label">Valor (hex)</string>
+    <string name="control_value_hint">01 o 02</string>
+    <string name="control_frame_preview">Trama: %s</string>
+    <string name="control_frame_not_ready">Ingresa una combinación válida para mostrar la trama.</string>
+    <string name="control_send_action">Enviar trama</string>
+    <string name="control_send_progress">Enviando trama al Arduino...</string>
+    <string name="control_send_success">Operación confirmada: %s.</string>
+    <string name="control_send_error">No se pudo enviar la trama: %s</string>
+    <string name="control_send_not_connected">Conecta un Arduino antes de enviar.</string>
+    <string name="control_send_busy">Hay otro envío en proceso.</string>
+    <string name="control_invalid_hex">El comando y el valor deben ser bytes hexadecimales entre 00 y FF.</string>
+    <string name="control_unsupported_command">El comando no está definido para este circuito.</string>
+    <string name="control_unsupported_value">La combinación de comando y valor no está permitida.</string>
+    <string name="control_invalid_byte">El valor debe estar entre 00 y FF.</string>
+    <string name="control_operation_power_on">encender el circuito</string>
+    <string name="control_operation_power_off">apagar el circuito</string>
+    <string name="control_operation_blink">hacer parpadear los LEDs</string>
+    <string name="control_operation_buzzer">emitir un pitido</string>
 
     <!-- Firestore & Parking Simulation -->
     <string name="auto_save_label">Guardar automáticamente en Firestore</string>

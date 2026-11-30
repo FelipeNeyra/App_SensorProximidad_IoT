@@ -51,14 +51,27 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.prototipoeva3.R
-import com.example.prototipoeva3.bluetooth.AndroidBleScanner
 import com.example.prototipoeva3.bluetooth.ARDUINO_SERVICE_UUID
+import com.example.prototipoeva3.bluetooth.BleGattState
+import com.example.prototipoeva3.bluetooth.BleIoT
+import com.example.prototipoeva3.bluetooth.BleIoTListener
 import com.example.prototipoeva3.bluetooth.BleScanner
 import com.example.prototipoeva3.bluetooth.BleMessageKey
 import com.example.prototipoeva3.bluetooth.BleScanState
 import com.example.prototipoeva3.bluetooth.BleScanStatus
+import com.example.prototipoeva3.bluetooth.ControlConnectionState
+import com.example.prototipoeva3.bluetooth.ControlOperation
+import com.example.prototipoeva3.bluetooth.ControlProtocolError
+import com.example.prototipoeva3.bluetooth.ControlSendEvent
+import com.example.prototipoeva3.bluetooth.ControlSendState
+import com.example.prototipoeva3.bluetooth.ControlSendStatus
 import com.example.prototipoeva3.bluetooth.canStartBleScan
+import com.example.prototipoeva3.bluetooth.buildControlFrameFromHex
+import com.example.prototipoeva3.bluetooth.canSend
+import com.example.prototipoeva3.bluetooth.frameToHex
 import com.example.prototipoeva3.bluetooth.normalizeServiceUuid
+import com.example.prototipoeva3.bluetooth.operationForHex
+import com.example.prototipoeva3.bluetooth.reduceSendState
 import com.example.prototipoeva3.bluetooth.reduceScanState
 import com.example.prototipoeva3.parking.FirebaseParkingRepository
 import com.example.prototipoeva3.parking.ParkingRepository
@@ -68,6 +81,7 @@ import kotlinx.coroutines.launch
 fun ValuesScreen(
     onBack: () -> Unit,
     bleScanner: BleScanner,
+    bleIoT: BleIoT,
     modifier: Modifier = Modifier,
     parkingRepository: ParkingRepository = remember { FirebaseParkingRepository() },
 ) {
@@ -80,6 +94,11 @@ fun ValuesScreen(
     var isSaving by remember { mutableStateOf(false) }
     var serviceUuid by rememberSaveable { mutableStateOf(ARDUINO_SERVICE_UUID) }
     var bleScanState by remember { mutableStateOf(BleScanState()) }
+    var selectedDevice by remember { mutableStateOf<com.example.prototipoeva3.bluetooth.FoundBleDevice?>(null) }
+    var gattState by remember { mutableStateOf(BleGattState.Disconnected) }
+    var sendState by remember { mutableStateOf(ControlSendState()) }
+    var commandInput by rememberSaveable { mutableStateOf("10") }
+    var valueInput by rememberSaveable { mutableStateOf("01") }
 
     // Tracking states for abrupt distance reduction detection (< 1 second)
     var dragStartDistance by remember { mutableFloatStateOf(50f) }
@@ -117,6 +136,73 @@ fun ValuesScreen(
     val defaultSavedSuccessPattern = stringResource(R.string.saved_firestore_success, "")
     val defaultSavedSuddenChangePattern = stringResource(R.string.saved_sudden_change_success, "")
 
+    val connectionState = when (gattState) {
+        BleGattState.Ready -> ControlConnectionState.Ready
+        BleGattState.Connecting,
+        BleGattState.Discovering -> ControlConnectionState.Connecting
+        BleGattState.Disconnected,
+        BleGattState.Error -> ControlConnectionState.Disconnected
+    }
+    val frameValidation = remember(commandInput, valueInput) {
+        buildControlFrameFromHex(commandInput, valueInput)
+    }
+    val frameValidationMessage = stringResource(
+        protocolErrorResource(frameValidation.exceptionOrNull()),
+    )
+    val framePreview = frameValidation.getOrNull()?.let(::frameToHex)
+    val operation = operationForHex(commandInput, valueInput)
+    val sendMessage = when (sendState.status) {
+        ControlSendStatus.NotConnected -> stringResource(R.string.control_send_not_connected)
+        ControlSendStatus.Ready -> null
+        ControlSendStatus.InvalidFrame -> stringResource(
+            protocolErrorResource(frameValidation.exceptionOrNull()),
+        )
+        ControlSendStatus.Sending -> stringResource(R.string.control_send_progress)
+        ControlSendStatus.Sent -> stringResource(
+            R.string.control_send_success,
+            operationLabel(sendState.operation),
+        )
+        ControlSendStatus.Failed -> stringResource(
+            R.string.control_send_error,
+            sendState.error ?: "error desconocido",
+        )
+    }
+
+    val bleListener = remember(bleIoT) {
+        object : BleIoTListener {
+            override fun onStateChanged(state: BleGattState) {
+                gattState = state
+                sendState = reduceSendState(
+                    sendState,
+                    ControlSendEvent.ConnectionChanged(
+                        when (state) {
+                            BleGattState.Ready -> ControlConnectionState.Ready
+                            BleGattState.Connecting,
+                            BleGattState.Discovering -> ControlConnectionState.Connecting
+                            BleGattState.Disconnected,
+                            BleGattState.Error -> ControlConnectionState.Disconnected
+                        },
+                    ),
+                )
+            }
+
+            override fun onCharacteristicWrite(success: Boolean, status: Int) {
+                sendState = reduceSendState(
+                    sendState,
+                    if (success) {
+                        ControlSendEvent.SendSucceeded
+                    } else {
+                        ControlSendEvent.SendFailed("código Bluetooth $status")
+                    },
+                )
+            }
+
+            override fun onError(message: String) {
+                sendState = reduceSendState(sendState, ControlSendEvent.SendFailed(message))
+            }
+        }
+    }
+
     val bleMessage = when (com.example.prototipoeva3.bluetooth.visibleConnectionMessage(bleScanState)) {
         BleMessageKey.Idle -> null
         BleMessageKey.Searching -> stringResource(R.string.ble_searching_status)
@@ -130,8 +216,11 @@ fun ValuesScreen(
         BleMessageKey.Error -> stringResource(R.string.ble_error_status)
     }
 
-    DisposableEffect(bleScanner) {
-        onDispose { bleScanner.stopScan() }
+    DisposableEffect(bleScanner, bleIoT) {
+        onDispose {
+            bleScanner.stopScan()
+            bleIoT.close()
+        }
     }
 
     Box(
@@ -236,14 +325,182 @@ fun ValuesScreen(
                         )
                     }
                     bleScanState.devices.forEach { device ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.ble_device_format,
+                                    device.name ?: "BLE",
+                                    device.address,
+                                ),
+                                color = Color.DarkGray,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Button(
+                                onClick = {
+                                    selectedDevice = device
+                                    sendState = reduceSendState(
+                                        sendState,
+                                        ControlSendEvent.ConnectionChanged(
+                                            ControlConnectionState.Connecting,
+                                        ),
+                                    )
+                                    bleIoT.connect(device.address, bleListener)
+                                },
+                                enabled = gattState != BleGattState.Connecting &&
+                                    gattState != BleGattState.Discovering,
+                            ) {
+                                Text(stringResource(R.string.control_connect_action))
+                            }
+                        }
+                    }
+                    if (selectedDevice != null) {
                         Text(
                             text = stringResource(
-                                R.string.ble_device_format,
-                                device.name ?: "BLE",
-                                device.address,
+                                R.string.control_selected_device,
+                                selectedDevice?.address ?: "",
                             ),
-                            color = Color.DarkGray,
+                            color = Color(0xFF0D47A1),
+                            fontWeight = FontWeight.SemiBold,
                         )
+                    }
+                }
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.control_panel_title),
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF0D47A1),
+                    )
+                    Text(
+                        text = when (gattState) {
+                            BleGattState.Disconnected -> stringResource(R.string.control_connection_not_connected)
+                            BleGattState.Connecting -> stringResource(R.string.control_connection_connecting)
+                            BleGattState.Discovering -> stringResource(R.string.control_connection_discovering)
+                            BleGattState.Ready -> stringResource(R.string.control_connection_ready)
+                            BleGattState.Error -> stringResource(R.string.control_connection_error)
+                        },
+                        color = if (gattState == BleGattState.Ready) {
+                            Color(0xFF2E7D32)
+                        } else {
+                            Color(0xFF0D47A1)
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = commandInput,
+                            onValueChange = { commandInput = it },
+                            label = { Text(stringResource(R.string.control_command_label)) },
+                            placeholder = { Text(stringResource(R.string.control_command_hint)) },
+                            enabled = gattState == BleGattState.Ready &&
+                                sendState.status != ControlSendStatus.Sending,
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = valueInput,
+                            onValueChange = { valueInput = it },
+                            label = { Text(stringResource(R.string.control_value_label)) },
+                            placeholder = { Text(stringResource(R.string.control_value_hint)) },
+                            enabled = gattState == BleGattState.Ready &&
+                                sendState.status != ControlSendStatus.Sending,
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Text(
+                        text = framePreview?.let {
+                            stringResource(R.string.control_frame_preview, it)
+                        } ?: stringResource(R.string.control_frame_not_ready),
+                        color = if (framePreview != null) Color.DarkGray else Color(0xFFC62828),
+                    )
+                    Button(
+                        onClick = {
+                            val validation = canSend(
+                                connectionState = connectionState,
+                                frameValidation = frameValidation,
+                                sending = sendState.status == ControlSendStatus.Sending,
+                            )
+                            if (validation == com.example.prototipoeva3.bluetooth.ControlSendValidation.Allowed &&
+                                operation != null
+                            ) {
+                                val frame = frameValidation.getOrThrow()
+                                sendState = reduceSendState(
+                                    sendState,
+                                    ControlSendEvent.SendStarted(frame, operation),
+                                )
+                                if (!bleIoT.sendBytes(frame)) {
+                                    sendState = reduceSendState(
+                                        sendState,
+                                        ControlSendEvent.SendFailed("Bluetooth no aceptó el envío"),
+                                    )
+                                }
+                            } else {
+                                sendState = when (validation) {
+                                    com.example.prototipoeva3.bluetooth.ControlSendValidation.NotConnected ->
+                                        reduceSendState(
+                                            sendState,
+                                            ControlSendEvent.ConnectionChanged(ControlConnectionState.Disconnected),
+                                        )
+                                    com.example.prototipoeva3.bluetooth.ControlSendValidation.InvalidFrame ->
+                                        reduceSendState(
+                                            sendState,
+                                            ControlSendEvent.FrameInvalid(
+                                                frameValidationMessage,
+                                            ),
+                                        )
+                                    com.example.prototipoeva3.bluetooth.ControlSendValidation.Busy -> sendState
+                                    com.example.prototipoeva3.bluetooth.ControlSendValidation.Allowed -> sendState
+                                }
+                            }
+                        },
+                        enabled = gattState == BleGattState.Ready &&
+                            sendState.status != ControlSendStatus.Sending,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.control_send_action))
+                    }
+                    if (sendMessage != null) {
+                        Text(
+                            text = sendMessage,
+                            color = if (sendState.status == ControlSendStatus.Sent) {
+                                Color(0xFF2E7D32)
+                            } else {
+                                Color(0xFF0D47A1)
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    if (gattState != BleGattState.Disconnected) {
+                        Button(
+                            onClick = {
+                                bleIoT.close()
+                                gattState = BleGattState.Disconnected
+                                sendState = reduceSendState(
+                                    sendState,
+                                    ControlSendEvent.ConnectionChanged(ControlConnectionState.Disconnected),
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.control_disconnect_action))
+                        }
                     }
                 }
             }
@@ -510,4 +767,23 @@ fun ValuesScreen(
             }
         }
     }
+}
+
+@Composable
+private fun operationLabel(operation: ControlOperation?): String = when (operation) {
+    ControlOperation.PowerOn -> stringResource(R.string.control_operation_power_on)
+    ControlOperation.PowerOff -> stringResource(R.string.control_operation_power_off)
+    ControlOperation.BlinkLeds -> stringResource(R.string.control_operation_blink)
+    ControlOperation.Buzzer -> stringResource(R.string.control_operation_buzzer)
+    null -> "operación desconocida"
+}
+
+private fun protocolErrorResource(error: Throwable?): Int = when {
+    error is com.example.prototipoeva3.bluetooth.ControlProtocolException &&
+        error.error == ControlProtocolError.UnsupportedCommand -> R.string.control_unsupported_command
+    error is com.example.prototipoeva3.bluetooth.ControlProtocolException &&
+        error.error == ControlProtocolError.UnsupportedValue -> R.string.control_unsupported_value
+    error is com.example.prototipoeva3.bluetooth.ControlProtocolException &&
+        error.error == ControlProtocolError.InvalidByteRange -> R.string.control_invalid_byte
+    else -> R.string.control_invalid_hex
 }
