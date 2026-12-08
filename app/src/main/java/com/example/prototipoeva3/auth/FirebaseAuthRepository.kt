@@ -60,14 +60,16 @@ class FirebaseAuthRepository(
         }
     }
 
-    //Función para obtener el correo electrónico del usuario vinculado a la seguridad desde Firestore
+    //Función para obtener el correo electrónico del usuario vinculado a la seguridad desde Firestore (desencriptado)
     override suspend fun getLinkedSecurityUserEmail(): String? {
         return try {
             val userId = firebaseAuth.currentUser?.uid ?: return linkedSecurityUserEmail
             val doc = firestore.collection("Configuracion").document(userId).get().await()
             if (doc.exists()) {
-                val email = doc.getString("securityUserEmail")
-                val phone = doc.getString("securityUserPhone")
+                val rawEmail = doc.getString("securityUserEmail")
+                val rawPhone = doc.getString("securityUserPhone")
+                val email = rawEmail?.let { com.example.prototipoeva3.security.DataEncryptionManager.decrypt(it) }
+                val phone = rawPhone?.let { com.example.prototipoeva3.security.DataEncryptionManager.decrypt(it) }
                 linkedSecurityUserEmail = email
                 linkedSecurityUserPhone = phone
                 email
@@ -81,14 +83,16 @@ class FirebaseAuthRepository(
         }
     }
 
-    //Función para obtener el teléfono del usuario vinculado a la seguridad desde Firestore
+    //Función para obtener el teléfono del usuario vinculado a la seguridad desde Firestore (desencriptado)
     override suspend fun getLinkedSecurityUserPhone(): String? {
         return try {
             val userId = firebaseAuth.currentUser?.uid ?: return linkedSecurityUserPhone
             val doc = firestore.collection("Configuracion").document(userId).get().await()
             if (doc.exists()) {
-                val email = doc.getString("securityUserEmail")
-                val phone = doc.getString("securityUserPhone")
+                val rawEmail = doc.getString("securityUserEmail")
+                val rawPhone = doc.getString("securityUserPhone")
+                val email = rawEmail?.let { com.example.prototipoeva3.security.DataEncryptionManager.decrypt(it) }
+                val phone = rawPhone?.let { com.example.prototipoeva3.security.DataEncryptionManager.decrypt(it) }
                 linkedSecurityUserEmail = email
                 linkedSecurityUserPhone = phone
                 phone
@@ -102,7 +106,7 @@ class FirebaseAuthRepository(
         }
     }
 
-    //Función para vincular el correo y teléfono del usuario de seguridad en Firestore y memoria
+    //Función para vincular el correo y teléfono del usuario de seguridad en Firestore (encriptados con AES-256)
     override suspend fun linkSecurityUser(email: String, phone: String) {
         val trimmedEmail = email.trim()
         val trimmedPhone = phone.trim()
@@ -113,10 +117,14 @@ class FirebaseAuthRepository(
             val user = firebaseAuth.currentUser
             val userId = user?.uid ?: return
             val driverEmail = user.email ?: "no_email"
+            val encryptedEmail = com.example.prototipoeva3.security.DataEncryptionManager.encrypt(trimmedEmail)
+            val encryptedPhone = com.example.prototipoeva3.security.DataEncryptionManager.encrypt(trimmedPhone)
+
             val data = mapOf(
                 "driverEmail" to driverEmail,
-                "securityUserEmail" to trimmedEmail,
-                "securityUserPhone" to trimmedPhone,
+                "securityUserEmail" to encryptedEmail,
+                "securityUserPhone" to encryptedPhone,
+                "encrypted" to true,
                 "timestamp" to Timestamp.now(),
             )
             firestore.collection("Configuracion")
