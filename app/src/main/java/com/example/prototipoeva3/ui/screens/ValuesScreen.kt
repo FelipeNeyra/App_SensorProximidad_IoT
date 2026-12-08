@@ -150,7 +150,6 @@ fun ValuesScreen(
         protocolErrorResource(frameValidation.exceptionOrNull()),
     )
     val framePreview = frameValidation.getOrNull()?.let(::frameToHex)
-    val operation = operationForHex(commandInput, valueInput)
     val sendMessage = when (sendState.status) {
         ControlSendStatus.NotConnected -> stringResource(R.string.control_send_not_connected)
         ControlSendStatus.Ready -> null
@@ -430,51 +429,108 @@ fun ValuesScreen(
                         } ?: stringResource(R.string.control_frame_not_ready),
                         color = if (framePreview != null) Color.DarkGray else Color(0xFFC62828),
                     )
-                    Button(
-                        onClick = {
-                            val validation = canSend(
-                                connectionState = connectionState,
-                                frameValidation = frameValidation,
-                                sending = sendState.status == ControlSendStatus.Sending,
+
+                    val sendFrameAction: (String, String) -> Unit = { cmd, valStr ->
+                        commandInput = cmd
+                        valueInput = valStr
+                        val validationRes = buildControlFrameFromHex(cmd, valStr)
+                        val op = operationForHex(cmd, valStr)
+                        val validation = canSend(
+                            connectionState = connectionState,
+                            frameValidation = validationRes,
+                            sending = sendState.status == ControlSendStatus.Sending,
+                        )
+                        if (validation == com.example.prototipoeva3.bluetooth.ControlSendValidation.Allowed &&
+                            op != null
+                        ) {
+                            val frame = validationRes.getOrThrow()
+                            sendState = reduceSendState(
+                                sendState,
+                                ControlSendEvent.SendStarted(frame, op),
                             )
-                            if (validation == com.example.prototipoeva3.bluetooth.ControlSendValidation.Allowed &&
-                                operation != null
-                            ) {
-                                val frame = frameValidation.getOrThrow()
+                            if (!bleIoT.sendBytes(frame)) {
                                 sendState = reduceSendState(
                                     sendState,
-                                    ControlSendEvent.SendStarted(frame, operation),
+                                    ControlSendEvent.SendFailed("Bluetooth no aceptó el envío"),
                                 )
-                                if (!bleIoT.sendBytes(frame)) {
-                                    sendState = reduceSendState(
-                                        sendState,
-                                        ControlSendEvent.SendFailed("Bluetooth no aceptó el envío"),
-                                    )
-                                }
-                            } else {
-                                sendState = when (validation) {
-                                    com.example.prototipoeva3.bluetooth.ControlSendValidation.NotConnected ->
-                                        reduceSendState(
-                                            sendState,
-                                            ControlSendEvent.ConnectionChanged(ControlConnectionState.Disconnected),
-                                        )
-                                    com.example.prototipoeva3.bluetooth.ControlSendValidation.InvalidFrame ->
-                                        reduceSendState(
-                                            sendState,
-                                            ControlSendEvent.FrameInvalid(
-                                                frameValidationMessage,
-                                            ),
-                                        )
-                                    com.example.prototipoeva3.bluetooth.ControlSendValidation.Busy -> sendState
-                                    com.example.prototipoeva3.bluetooth.ControlSendValidation.Allowed -> sendState
-                                }
                             }
+                        } else {
+                            sendState = when (validation) {
+                                com.example.prototipoeva3.bluetooth.ControlSendValidation.NotConnected ->
+                                    reduceSendState(
+                                        sendState,
+                                        ControlSendEvent.ConnectionChanged(ControlConnectionState.Disconnected),
+                                    )
+                                com.example.prototipoeva3.bluetooth.ControlSendValidation.InvalidFrame ->
+                                    reduceSendState(
+                                        sendState,
+                                        ControlSendEvent.FrameInvalid(
+                                            frameValidationMessage,
+                                        ),
+                                    )
+                                com.example.prototipoeva3.bluetooth.ControlSendValidation.Busy -> sendState
+                                com.example.prototipoeva3.bluetooth.ControlSendValidation.Allowed -> sendState
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            sendFrameAction(commandInput, valueInput)
                         },
                         enabled = gattState == BleGattState.Ready &&
                             sendState.status != ControlSendStatus.Sending,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(stringResource(R.string.control_send_action))
+                    }
+
+                    Text(
+                        text = stringResource(R.string.control_presets_title),
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF0D47A1),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = { sendFrameAction("10", "01") },
+                            enabled = gattState == BleGattState.Ready &&
+                                sendState.status != ControlSendStatus.Sending,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(stringResource(R.string.control_preset_power_on))
+                        }
+                        Button(
+                            onClick = { sendFrameAction("10", "02") },
+                            enabled = gattState == BleGattState.Ready &&
+                                sendState.status != ControlSendStatus.Sending,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(stringResource(R.string.control_preset_power_off))
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = { sendFrameAction("11", "01") },
+                            enabled = gattState == BleGattState.Ready &&
+                                sendState.status != ControlSendStatus.Sending,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(stringResource(R.string.control_preset_blink))
+                        }
+                        Button(
+                            onClick = { sendFrameAction("11", "02") },
+                            enabled = gattState == BleGattState.Ready &&
+                                sendState.status != ControlSendStatus.Sending,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(stringResource(R.string.control_preset_buzzer))
+                        }
                     }
                     if (sendMessage != null) {
                         Text(
