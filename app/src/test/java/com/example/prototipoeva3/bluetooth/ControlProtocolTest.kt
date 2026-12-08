@@ -72,4 +72,22 @@ class ControlProtocolTest {
             (failure as ControlProtocolException).error,
         )
     }
+
+    @Test
+    fun parseIncomingSensorFrameParsesValidFrame() {
+        val validFrame = byteArrayOf(0xA5.toByte(), 0x10, 0x19, (0x10 xor 0x19).toByte())
+        val distance = parseIncomingSensorFrame(validFrame).getOrThrow()
+        assertEquals(25, distance)
+    }
+
+    @Test
+    fun parseIncomingSensorFrameRejectsCorruptedFrames() {
+        val badHeader = byteArrayOf(0xB5.toByte(), 0x10, 0x19, (0x10 xor 0x19).toByte())
+        val badChecksum = byteArrayOf(0xA5.toByte(), 0x10, 0x19, 0x99.toByte())
+        val shortFrame = byteArrayOf(0xA5.toByte(), 0x10, 0x19)
+
+        assertTrue(parseIncomingSensorFrame(badHeader).isFailure)
+        assertTrue(parseIncomingSensorFrame(badChecksum).isFailure)
+        assertTrue(parseIncomingSensorFrame(shortFrame).isFailure)
+    }
 }

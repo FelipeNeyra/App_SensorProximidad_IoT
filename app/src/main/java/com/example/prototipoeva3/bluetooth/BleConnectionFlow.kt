@@ -6,6 +6,7 @@ private const val DEFAULT_SCAN_DURATION_MILLIS = 60_000L
 
 const val ARDUINO_SERVICE_UUID = "19b10000-e8f2-537e-4f6c-d104768a1214"
 const val ARDUINO_COMMAND_CHARACTERISTIC_UUID = "19b10001-e8f2-537e-4f6c-d104768a1214"
+const val ARDUINO_NOTIFY_CHARACTERISTIC_UUID = "19b10002-e8f2-537e-4f6c-d104768a1214"
 
 /** Datos independientes de Android para un periférico BLE encontrado. */
 data class FoundBleDevice(

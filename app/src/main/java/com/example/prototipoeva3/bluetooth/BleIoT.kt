@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
@@ -28,6 +29,7 @@ interface BleIoTListener {
     fun onStateChanged(state: BleGattState)
     fun onCharacteristicWrite(success: Boolean, status: Int)
     fun onError(message: String)
+    fun onDataReceived(data: ByteArray) {}
 }
 
 /** Contrato GATT para conectar, descubrir la característica y escribir tramas BLE. */
@@ -175,6 +177,7 @@ class AndroidBleIoT(context: Context) : BleIoT {
             }
         }
 
+        @SuppressLint("MissingPermission")
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 publishError("El descubrimiento de servicios falló con código $status.")
@@ -183,16 +186,25 @@ class AndroidBleIoT(context: Context) : BleIoT {
             }
 
             val service = gatt.getService(UUID.fromString(ARDUINO_SERVICE_UUID))
-            val characteristic = service?.getCharacteristic(
+            val writeChar = service?.getCharacteristic(
                 UUID.fromString(ARDUINO_COMMAND_CHARACTERISTIC_UUID),
             )
-            if (service == null || characteristic == null || !canWrite(characteristic)) {
+            val notifyChar = service?.getCharacteristic(
+                UUID.fromString(ARDUINO_NOTIFY_CHARACTERISTIC_UUID),
+            ) ?: writeChar
+
+            if (service == null || writeChar == null || !canWrite(writeChar)) {
                 publishError("No se encontró una característica de escritura compatible.")
                 closeGatt(gatt)
                 return
             }
 
-            writeCharacteristic = characteristic
+            writeCharacteristic = writeChar
+
+            if (notifyChar != null && canNotify(notifyChar)) {
+                enableNotifications(gatt, notifyChar)
+            }
+
             publishState(BleGattState.Ready)
         }
 
@@ -206,6 +218,51 @@ class AndroidBleIoT(context: Context) : BleIoT {
             listener?.onCharacteristicWrite(success, status)
             if (!success) {
                 listener?.onError("El Arduino rechazó la escritura BLE con código $status.")
+            }
+        }
+
+        override fun onCharacteristicChanged(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray,
+        ) {
+            listener?.onDataReceived(value)
+        }
+
+        @Suppress("DEPRECATION")
+        override fun onCharacteristicChanged(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+        ) {
+            val bytes = characteristic.value ?: return
+            listener?.onDataReceived(bytes)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractValue(characteristic: BluetoothGattCharacteristic): ByteArray? =
+        characteristic.value
+
+    private fun canNotify(characteristic: BluetoothGattCharacteristic): Boolean =
+        characteristic.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0 ||
+            characteristic.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0
+
+    @SuppressLint("MissingPermission")
+    private fun enableNotifications(
+        gatt: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+    ) {
+        gatt.setCharacteristicNotification(characteristic, true)
+        val cccdUuid = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+        val descriptor = characteristic.getDescriptor(cccdUuid)
+        if (descriptor != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+            } else {
+                @Suppress("DEPRECATION")
+                descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                @Suppress("DEPRECATION")
+                gatt.writeDescriptor(descriptor)
             }
         }
     }

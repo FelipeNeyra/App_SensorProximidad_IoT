@@ -199,6 +199,13 @@ fun ValuesScreen(
             override fun onError(message: String) {
                 sendState = reduceSendState(sendState, ControlSendEvent.SendFailed(message))
             }
+
+            override fun onDataReceived(data: ByteArray) {
+                val parsed = com.example.prototipoeva3.bluetooth.parseIncomingSensorFrame(data)
+                parsed.getOrNull()?.let { sensorValue ->
+                    distance = sensorValue.toFloat().coerceIn(0f, 100f)
+                }
+            }
         }
     }
 

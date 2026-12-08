@@ -98,3 +98,21 @@ fun operationForHex(commandInput: String, valueInput: String): ControlOperation?
 fun frameToHex(frame: ByteArray): String = frame.joinToString(" ") {
     "%02X".format(it.toInt() and 0xFF)
 }
+
+fun parseIncomingSensorFrame(frame: ByteArray): Result<Int> {
+    if (frame.size != CONTROL_FRAME_SIZE) {
+        return Result.failure(IllegalArgumentException("La trama debe tener exactamente $CONTROL_FRAME_SIZE bytes."))
+    }
+    val header = frame[0].toInt() and 0xFF
+    if (header != CONTROL_FRAME_HEADER) {
+        return Result.failure(IllegalArgumentException("Cabecera no válida."))
+    }
+    val command = frame[1].toInt() and 0xFF
+    val value = frame[2].toInt() and 0xFF
+    val checksum = frame[3].toInt() and 0xFF
+    val expectedChecksum = calculateChecksum(command, value)
+    if (checksum != expectedChecksum) {
+        return Result.failure(IllegalArgumentException("Firma XOR no coincide."))
+    }
+    return Result.success(value)
+}
