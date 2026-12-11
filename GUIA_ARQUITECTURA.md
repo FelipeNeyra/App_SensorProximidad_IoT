@@ -1,6 +1,20 @@
-# 📑 Guía de Arquitectura y Defensa del Proyecto
+# 📑 Guía de Arquitectura, Defensa del Proyecto y Registro de Cambios
 
-Esta guía documenta la organización del código fuente, módulos, componentes clave y protocolos implementados en el proyecto **App_SensorProximidad_IoT** (`PrototipoEVA3`).
+Esta guía documenta la organización del código fuente, módulos, componentes clave, medidas de seguridad y protocolos implementados en el proyecto **App_SensorProximidad_IoT** (`PrototipoEVA3`).
+
+---
+
+## 📌 Mensaje de Commit para GitHub
+
+```text
+feat: integrar control BLE, cifrado AES-256 e interfaz de usuario
+
+- Agrega botones de control BLE (Encender, Apagar, Leds, Buzzer) y menú desplegable de contacto de seguridad.
+- Implementa notificaciones en tiempo real desde sensor ultrasónico HC-SR04 con doble filtro anti-ruido.
+- Ajusta umbrales de aparcamiento (50cm/10cm) y acota lectura en espacio libre a 100cm.
+- Aplica cifrado AES-256-GCM a datos de seguridad y enmascaramiento PII de correos (ISO 27001).
+- Actualiza documentación de arquitectura y guía del proyecto.
+```
 
 ---
 
@@ -61,7 +75,18 @@ app/src/main/java/com/example/prototipoeva3/
 
 ---
 
-## 🧪 4. Pruebas Unitarias Automáticas
+## 🔒 4. Medidas de Seguridad y Privacidad (ISO 27001)
 
-* Total: **64+ pruebas unitarias** ejecutadas pasando al 100%.
+1. **`DataEncryptionManager.kt`:**
+   * Cifrado simétrico **AES-256-GCM** para proteger los datos personales del usuario de contacto antes de almacenarse en Firestore.
+2. **`maskEmail()` en `SecurityMonitorScreen.kt`:**
+   * Enmascara direcciones de correo electrónico en la pantalla de supervisión (`c***r@eva3.cl`) protegiendo PII.
+3. **`SessionLifecycle.kt`:**
+   * Cierre automático de sesión tras 5 minutos de inactividad en segundo plano.
+
+---
+
+## 🧪 5. Pruebas Unitarias Automáticas
+
+* Total: **67 pruebas unitarias** ejecutadas pasando al 100%.
 * Ubicación: `app/src/test/java/com/example/prototipoeva3/`

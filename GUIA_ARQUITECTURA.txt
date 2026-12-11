@@ -1,9 +1,20 @@
 ================================================================================
-           GUIA DE ARQUITECTURA Y DEFENSA DEL PROYECTO
+     GUIA DE ARQUITECTURA, DEFENSA DEL PROYECTO Y REGISTRO DE CAMBIOS
 ================================================================================
 Proyecto: App_SensorProximidad_IoT (PrototipoEVA3)
 Plataforma: Android (Jetpack Compose + Kotlin + Firebase + BLE)
 ================================================================================
+
+--------------------------------------------------------------------------------
+MENSAJE DE COMMIT PARA GITHUB
+--------------------------------------------------------------------------------
+feat: integrar control BLE, cifrado AES-256 e interfaz de usuario
+
+- Agrega botones de control BLE (Encender, Apagar, Leds, Buzzer) y menú desplegable de contacto de seguridad.
+- Implementa notificaciones en tiempo real desde sensor ultrasónico HC-SR04 con doble filtro anti-ruido.
+- Ajusta umbrales de aparcamiento (50cm/10cm) y acota lectura en espacio libre a 100cm.
+- Aplica cifrado AES-256-GCM a datos de seguridad y enmascaramiento PII de correos (ISO 27001).
+- Actualiza documentación de arquitectura y guía del proyecto.
 
 --------------------------------------------------------------------------------
 1. RESUMEN EJECUTIVO PARA LA DEFENSA DEMOSTRATIVA
@@ -79,10 +90,16 @@ Doble Filtro Anti-Ruido:
   2. Filtro de Media Móvil (EMA) en Android para transiciones suaves en la pantalla.
 
 --------------------------------------------------------------------------------
-4. PRUEBAS UNITARIAS AUTOMATIZADAS
+4. MEDIDAS DE SEGURIDAD Y PRIVACIDAD (ISO 27001)
 --------------------------------------------------------------------------------
-Total: 64+ pruebas unitarias ejecutadas pasando al 100%.
+1. DataEncryptionManager.kt: Cifrado simétrico AES-256-GCM para datos sensibles.
+2. maskEmail(): Enmascaramiento PII de correos en la vista del supervisor.
+3. SessionLifecycle.kt: Cierre automático por inactividad tras 5 minutos.
+
+--------------------------------------------------------------------------------
+5. PRUEBAS UNITARIAS AUTOMATIZADAS
+--------------------------------------------------------------------------------
+Total: 67 pruebas unitarias ejecutadas pasando al 100%.
 Ubicación: app/src/test/java/com/example/prototipoeva3/
-Aseguran la estabilidad de la lógica de tramas, cifrado AES-256 y permisos.
 
 ================================================================================
