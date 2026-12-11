@@ -34,8 +34,8 @@ fun generateParkingDocumentId(userId: String, timestampMs: Long): String {
 
 fun categorizeDistanceState(distanceCm: Float): String {
     return when {
-        distanceCm <= 33f -> "PELIGRO"
-        distanceCm <= 66f -> "ADVERTENCIA"
+        distanceCm <= 10f -> "PELIGRO"
+        distanceCm <= 50f -> "ADVERTENCIA"
         else -> "SEGURO"
     }
 }

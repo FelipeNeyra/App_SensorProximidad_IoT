@@ -168,7 +168,7 @@ fun SecurityMonitorScreen(
                             color = Color.White
                         )
                         Text(
-                            text = "Modo: ${latestRecord?.ubicacionModo ?: "N/A"} | Conductor: ${latestRecord?.userEmail ?: "N/A"}",
+                            text = "Modo: ${latestRecord?.ubicacionModo ?: "N/A"} | Conductor: ${maskEmail(latestRecord?.userEmail ?: "")}",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.9f)
                         )
@@ -224,7 +224,7 @@ fun SecurityMonitorScreen(
                                             color = Color(0xFFC62828)
                                         )
                                         Text(
-                                            text = "Destinatario: ${alert.securityUserEmail}",
+                                            text = "Destinatario: ${maskEmail(alert.securityUserEmail)}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = Color.DarkGray
                                         )
@@ -296,7 +296,7 @@ fun SecurityMonitorScreen(
                                     )
                                 }
                                 Text(
-                                    text = "Conductor: ${record.userEmail}",
+                                    text = "Conductor: ${maskEmail(record.userEmail)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.DarkGray
                                 )
@@ -314,4 +314,20 @@ fun SecurityMonitorScreen(
             }
         }
     }
+}
+
+/**
+ * Enmascara direcciones de correo electrónico para proteger la privacidad PII (Norma ISO 27001).
+ * Ejemplo: conductor@eva3.cl -> c***r@eva3.cl
+ */
+fun maskEmail(email: String): String {
+    if (email.isBlank() || !email.contains("@")) return "Protegido (ISO 27001)"
+    val parts = email.split("@")
+    val localName = parts[0]
+    val domain = parts.getOrNull(1) ?: ""
+    val maskedLocal = when {
+        localName.length <= 2 -> localName.first() + "***"
+        else -> localName.first() + "***" + localName.last()
+    }
+    return "$maskedLocal@$domain"
 }

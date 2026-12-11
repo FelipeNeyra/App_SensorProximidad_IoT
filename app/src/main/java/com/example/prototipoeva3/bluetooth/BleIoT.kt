@@ -106,9 +106,12 @@ class AndroidBleIoT(context: Context) : BleIoT {
             publishError("No se puede enviar una trama vacía.")
             return false
         }
-        if (isWriting) {
-            publishError("Ya hay un envío en proceso.")
-            return false
+        val writeType = if ((characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0 &&
+            (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) == 0
+        ) {
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        } else {
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         }
 
         isWriting = true
@@ -116,13 +119,13 @@ class AndroidBleIoT(context: Context) : BleIoT {
             activeGatt.writeCharacteristic(
                 characteristic,
                 data,
-                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
+                writeType,
             ) == BluetoothStatusCodes.SUCCESS
         } else {
             @Suppress("DEPRECATION")
             run {
                 characteristic.value = data
-                characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                characteristic.writeType = writeType
                 activeGatt.writeCharacteristic(characteristic)
             }
         }
@@ -131,7 +134,11 @@ class AndroidBleIoT(context: Context) : BleIoT {
             isWriting = false
             listener?.onCharacteristicWrite(false, BluetoothGatt.GATT_FAILURE)
             publishError("Bluetooth rechazó el inicio del envío.")
+        } else if (writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) {
+            isWriting = false
+            listener?.onCharacteristicWrite(true, BluetoothGatt.GATT_SUCCESS)
         }
+        return acceptedByGatt
         return acceptedByGatt
     }
 
@@ -254,8 +261,9 @@ class AndroidBleIoT(context: Context) : BleIoT {
         characteristic: BluetoothGattCharacteristic,
     ) {
         gatt.setCharacteristicNotification(characteristic, true)
-        val cccdUuid = UUID.fromString(ARDUINO_SERVICE_UUID)
+        val cccdUuid = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
         val descriptor = characteristic.getDescriptor(cccdUuid)
+            ?: characteristic.descriptors?.firstOrNull()
         if (descriptor != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 gatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)

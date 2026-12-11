@@ -27,12 +27,12 @@ class ParkingRecordTest {
 
     @Test
     fun categorizeDistanceState_returnsCorrectCategories() {
-        assertEquals("PELIGRO", categorizeDistanceState(15f))
-        assertEquals("PELIGRO", categorizeDistanceState(33f))
-        assertEquals("ADVERTENCIA", categorizeDistanceState(34f))
+        assertEquals("PELIGRO", categorizeDistanceState(5f))
+        assertEquals("PELIGRO", categorizeDistanceState(10f))
+        assertEquals("ADVERTENCIA", categorizeDistanceState(11f))
+        assertEquals("ADVERTENCIA", categorizeDistanceState(30f))
         assertEquals("ADVERTENCIA", categorizeDistanceState(50f))
-        assertEquals("ADVERTENCIA", categorizeDistanceState(66f))
-        assertEquals("SEGURO", categorizeDistanceState(67f))
+        assertEquals("SEGURO", categorizeDistanceState(51f))
         assertEquals("SEGURO", categorizeDistanceState(90f))
     }
 

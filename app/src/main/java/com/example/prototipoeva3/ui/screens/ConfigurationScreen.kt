@@ -59,6 +59,7 @@ fun ConfigurationScreen(
     var securityPhone by rememberSaveable { mutableStateOf(linkedSecurityPhone ?: "") }
     var securityUserMessage by remember { mutableStateOf<String?>(null) }
     var isCheckingSecurityUser by remember { mutableStateOf(false) }
+    var showSecurityForm by remember { mutableStateOf(false) }
 
     val isSecurityUserLinked = !linkedSecurityEmail.isNullOrBlank()
 
@@ -195,155 +196,177 @@ fun ConfigurationScreen(
                         fontWeight = FontWeight.Bold,
                     )
                 }
+
+                // Contacto de Seguridad Button (4to Botón del Menú)
+                Button(
+                    onClick = { showSecurityForm = !showSecurityForm },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White.copy(alpha = 0.95f),
+                    ),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
+                ) {
+                    Text(
+                        text = if (isSecurityUserLinked) "Contacto de Seguridad (Vinculado)" else "Contacto de Seguridad",
+                        color = Color(0xFF0D47A1),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
 
-            // Security user configuration fields placed further down with proper spacing
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth(0.9f)
-                    .padding(top = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = "Contacto de Seguridad",
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-
-                if (isSecurityUserLinked && linkedSecurityEmail != null) {
+            // Formulario desplegable al pulsar el botón "Contacto de Seguridad"
+            if (showSecurityForm) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.9f)
+                        .padding(top = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     Text(
-                        text = stringResource(R.string.security_user_linked_status, linkedSecurityEmail),
-                        color = Color(0xFFC8E6C9),
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "Vincular Contacto de Seguridad",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
                     )
-                } else {
-                    Text(
-                        text = stringResource(R.string.security_user_unlinked_status),
-                        color = Color.White.copy(alpha = 0.8f),
-                        style = MaterialTheme.typography.bodySmall,
-                        textAlign = TextAlign.Center,
+
+                    if (isSecurityUserLinked && linkedSecurityEmail != null) {
+                        Text(
+                            text = stringResource(R.string.security_user_linked_status, linkedSecurityEmail),
+                            color = Color(0xFFC8E6C9),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.security_user_unlinked_status),
+                            color = Color.White.copy(alpha = 0.8f),
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = securityEmail,
+                        onValueChange = { securityEmail = it },
+                        enabled = !isSecurityUserLinked,
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Correo de seguridad", color = Color.White.copy(alpha = 0.7f)) },
+                        singleLine = true,
+                        shape = CircleShape,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color.White,
+                            unfocusedBorderColor = Color.White,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            disabledBorderColor = Color.White.copy(alpha = 0.5f),
+                            disabledTextColor = Color.White.copy(alpha = 0.8f),
+                            cursorColor = Color.White,
+                        ),
                     )
-                }
 
-                OutlinedTextField(
-                    value = securityEmail,
-                    onValueChange = { securityEmail = it },
-                    enabled = !isSecurityUserLinked,
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Correo de seguridad", color = Color.White.copy(alpha = 0.7f)) },
-                    singleLine = true,
-                    shape = CircleShape,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color.White,
-                        unfocusedBorderColor = Color.White,
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        disabledBorderColor = Color.White.copy(alpha = 0.5f),
-                        disabledTextColor = Color.White.copy(alpha = 0.8f),
-                        cursorColor = Color.White,
-                    ),
-                )
-
-                OutlinedTextField(
-                    value = securityPhone,
-                    onValueChange = { securityPhone = it },
-                    enabled = !isSecurityUserLinked,
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Teléfono de seguridad", color = Color.White.copy(alpha = 0.7f)) },
-                    singleLine = true,
-                    shape = CircleShape,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color.White,
-                        unfocusedBorderColor = Color.White,
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        disabledBorderColor = Color.White.copy(alpha = 0.5f),
-                        disabledTextColor = Color.White.copy(alpha = 0.8f),
-                        cursorColor = Color.White,
-                    ),
-                )
-
-                if (securityUserMessage != null) {
-                    Text(
-                        text = securityUserMessage!!,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (securityUserMessage!!.contains("exitosamente", ignoreCase = true)) Color(0xFF81C784) else Color(0xFFFF8A80),
-                        textAlign = TextAlign.Center,
+                    OutlinedTextField(
+                        value = securityPhone,
+                        onValueChange = { securityPhone = it },
+                        enabled = !isSecurityUserLinked,
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Teléfono de seguridad", color = Color.White.copy(alpha = 0.7f)) },
+                        singleLine = true,
+                        shape = CircleShape,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color.White,
+                            unfocusedBorderColor = Color.White,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            disabledBorderColor = Color.White.copy(alpha = 0.5f),
+                            disabledTextColor = Color.White.copy(alpha = 0.8f),
+                            cursorColor = Color.White,
+                        ),
                     )
-                }
 
-                if (!isSecurityUserLinked) {
-                    // Button: Vincular Usuario
-                    Button(
-                        onClick = {
-                            if (securityEmail.isBlank() || securityPhone.isBlank()) {
-                                securityUserMessage = "Debes ingresar tanto el correo como el teléfono del usuario de seguridad."
-                            } else {
-                                isCheckingSecurityUser = true
-                                securityUserMessage = null
-                                onCheckSecurityUserExists(securityEmail) { exists ->
-                                    isCheckingSecurityUser = false
-                                    if (exists) {
-                                        onLinkSecurityUser(securityEmail, securityPhone)
-                                        securityUserMessage = "Usuario de seguridad vinculado exitosamente."
-                                    } else {
-                                        securityUserMessage = "El correo del usuario de seguridad no es válido."
+                    if (securityUserMessage != null) {
+                        Text(
+                            text = securityUserMessage!!,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (securityUserMessage!!.contains("exitosamente", ignoreCase = true)) Color(0xFF81C784) else Color(0xFFFF8A80),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+
+                    if (!isSecurityUserLinked) {
+                        // Button: Vincular Usuario
+                        Button(
+                            onClick = {
+                                if (securityEmail.isBlank() || securityPhone.isBlank()) {
+                                    securityUserMessage = "Debes ingresar tanto el correo como el teléfono del usuario de seguridad."
+                                } else {
+                                    isCheckingSecurityUser = true
+                                    securityUserMessage = null
+                                    onCheckSecurityUserExists(securityEmail) { exists ->
+                                        isCheckingSecurityUser = false
+                                        if (exists) {
+                                            onLinkSecurityUser(securityEmail, securityPhone)
+                                            securityUserMessage = "Usuario de seguridad vinculado exitosamente."
+                                        } else {
+                                            securityUserMessage = "El correo del usuario de seguridad no es válido."
+                                        }
                                     }
                                 }
+                            },
+                            enabled = !isCheckingSecurityUser,
+                            modifier = Modifier
+                                .fillMaxWidth(0.95f)
+                                .height(52.dp),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                            ),
+                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
+                        ) {
+                            if (isCheckingSecurityUser) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    color = Color(0xFF0D47A1),
+                                )
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.link_security_user_button),
+                                    color = Color(0xFF0D47A1),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
                             }
-                        },
-                        enabled = !isCheckingSecurityUser,
-                        modifier = Modifier
-                            .fillMaxWidth(0.95f)
-                            .height(52.dp),
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                        ),
-                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
-                    ) {
-                        if (isCheckingSecurityUser) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                color = Color(0xFF0D47A1),
-                            )
-                        } else {
+                        }
+                    } else {
+                        // Button: Desvincular Usuario
+                        Button(
+                            onClick = {
+                                onUnlinkSecurityUser()
+                                securityEmail = ""
+                                securityPhone = ""
+                                securityUserMessage = "Usuario de seguridad desvinculado."
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth(0.95f)
+                                .height(52.dp),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFFF5252),
+                            ),
+                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
+                        ) {
                             Text(
-                                text = stringResource(R.string.link_security_user_button),
-                                color = Color(0xFF0D47A1),
+                                text = stringResource(R.string.unlink_security_user_button),
+                                color = Color.White,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                             )
                         }
-                    }
-                } else {
-                    // Button: Desvincular Usuario
-                    Button(
-                        onClick = {
-                            onUnlinkSecurityUser()
-                            securityEmail = ""
-                            securityPhone = ""
-                            securityUserMessage = "Usuario de seguridad desvinculado."
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth(0.95f)
-                            .height(52.dp),
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFFF5252),
-                        ),
-                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.unlink_security_user_button),
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
                     }
                 }
             }

@@ -2,61 +2,49 @@
 #include <ArduinoBLE.h>
 
 // ==========================================
-// DEFINICIÓN DE PINES
+// DEFINICIÓN DE PINES EN PROTOBOARD
 // ==========================================
-// Pines para el sensor ultrasónico HC-SR04
-const int trigPin = 7; // Envía el pulso ultrasónico
-const int echoPin = 6; // Recibe el rebote del eco
+// Sensor ultrasónico HC-SR04
+const int trigPin = 7; // Pin TRIG (Trigger - Salida)
+const int echoPin = 6; // Pin ECHO (Echo - Entrada)
 
-// Pines de salida para los LEDs indicadores
-const int ledVerde = 2;    // Zona segura / sin peligro
-const int ledAmarillo = 3; // Zona de precaución
-const int ledRojo = 4;     // Zona crítica / peligro
+// LEDs indicadores
+const int ledVerde = 2;    // Zona segura (> 50 cm) -> Pin 2
+const int ledAmarillo = 3; // Zona precaución (10-50 cm) -> Pin 3
+const int ledRojo = 4;     // Zona peligro (<= 10 cm) -> Pin 4
 
-// Pin de señal para el buzzer (zumbador)
-const int buzzerSignal = 5;
+// Buzzer / Zumbador
+const int buzzerSignal = 5; // Señal de Buzzer -> Pin 5
 
-// Variables para el cálculo de distancia
-long duracion; // Tiempo (en microsegundos) que tarda la onda en ir y volver
-int distancia; // Distancia calculada en centímetros
+// Variables de medición
+int distancia = 100;
 
-// Umbrales de distancia (en cm)
-int umbralVerde = 20;   // Por encima de 20 cm es zona segura
-int umbralAmarillo = 7;  // Entre 8 y 20 cm es precaución; menor o igual a 7 cm es peligro
+int umbralVerde = 50;   // Mayor a 50 cm es Zona Segura (Verde)
+int umbralAmarillo = 10; // 10 a 50 cm es Zona de Precaución (Amarillo / Medio), <= 10 cm es Peligro (Rojo)
 
-// Bandera lógica para saber si el circuito está encendido (true) o apagado (false)
 bool sistemaActivo = false;
+unsigned long ultimoTiempoMedicion = 0;
 
 // ==========================================
 // CONFIGURACIÓN DE SERVICIOS Y CARACTERÍSTICAS BLE
 // ==========================================
-// UUID único para el servicio personalizado de control
 BLEService controlService("19B10000-E8F2-537E-4F6C-D104768A1214");
 
-// Característica BLE de cuatro bytes para recibir una trama de control.
-// La trama contiene: cabecera, comando, valor y firma XOR.
 BLECharacteristic controlCharacteristic(
   "19B10001-E8F2-537E-4F6C-D104768A1214",
   BLERead | BLEWrite,
   4
 );
 
-// Característica BLE notificable para enviar la distancia medida a la aplicación.
-// La trama enviada mantiene el mismo formato de cuatro bytes:
-// cabecera, tipo de dato, distancia y firma XOR.
 BLECharacteristic distanceCharacteristic(
   "19B10002-E8F2-537E-4F6C-D104768A1214",
-  BLENotify,
+  BLERead | BLENotify,
   4
 );
 
-// ==========================================
-// FUNCIÓN SETUP: Se ejecuta una sola vez al arrancar
-// ==========================================
 void setup() {
-  Serial.begin(9600); // Inicia la comunicación serial para depuración por USB
+  Serial.begin(9600);
 
-  // Configuración de los modos de los pines (entradas y salidas)
   pinMode(trigPin, OUTPUT);
   pinMode(echoPin, INPUT);
   pinMode(ledVerde, OUTPUT);
@@ -64,151 +52,137 @@ void setup() {
   pinMode(ledRojo, OUTPUT);
   pinMode(buzzerSignal, OUTPUT);
 
-  // Asegura que todos los actuadores arranquen apagados
   apagarTodo();
 
-  // Inicializa el chip Bluetooth integrado del Arduino UNO R4 WiFi
   if (!BLE.begin()) {
     Serial.println("Error al iniciar el módulo BLE integrado.");
-    while (1); // Si falla, detiene la ejecución aquí
+    while (1);
   }
 
-  // Define el nombre con el que aparecerá en el escáner de nRF Connect
   BLE.setLocalName("ALARMA_DISTANCIA");
   BLE.setDeviceName("ALARMA_DISTANCIA");
 
-  // Asocia la característica al servicio, y el servicio a la pila BLE
   BLE.setAdvertisedService(controlService);
   controlService.addCharacteristic(controlCharacteristic);
   controlService.addCharacteristic(distanceCharacteristic);
   BLE.addService(controlService);
 
-  // Comienza a emitir señales publicitarias (advertising) para que la app lo detecte
   BLE.advertise();
-  Serial.println("BLE Activo. Listo para recibir comandos.");
+  Serial.println("=================================================");
+  Serial.println("   CIRCUITO PROXIMIDAD Y CONTROL BLE LISTO       ");
+  Serial.println("=================================================");
+  Serial.println("CONFIGURACION DE PINES:");
+  Serial.println(" - TRIG: Pin 7");
+  Serial.println(" - ECHO: Pin 6");
+  Serial.println(" - LED VERDE: Pin 2");
+  Serial.println(" - LED AMARILLO: Pin 3");
+  Serial.println(" - LED ROJO: Pin 4");
+  Serial.println(" - BUZZER: Pin 5 (Patita + a Pin 5, - a GND)");
+  Serial.println("=================================================");
 }
 
-// ==========================================
-// FUNCIÓN LOOP: Se ejecuta continuamente
-// ==========================================
+int medirUnaMuestra() {
+  digitalWrite(trigPin, LOW);
+  delayMicroseconds(4);
+  digitalWrite(trigPin, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(trigPin, LOW);
+
+  long dur = pulseIn(echoPin, HIGH, 20000);
+  if (dur == 0) return 100; // Sin rebote = Espacio libre (Zona Segura 100 cm)
+  int cm = dur * 0.034 / 2;
+
+  // Para aparcamiento, cualquier distancia mayor a 55 cm se considera espacio libre seguro (100 cm)
+  // Esto elimina la inestabilidad del sensor ultrasónico cuando no hay obstáculos cercanos
+  if (cm > 55) {
+    return 100;
+  }
+  return constrain(cm, 0, 100);
+}
+
+// Filtro de Mediana con 3 Muestras para eliminar rebotes y picos de ruido del sensor
+int medirDistanciaFiltrada() {
+  int d1 = medirUnaMuestra();
+  delayMicroseconds(500);
+  int d2 = medirUnaMuestra();
+  delayMicroseconds(500);
+  int d3 = medirUnaMuestra();
+
+  int minVal = min(d1, min(d2, d3));
+  int maxVal = max(d1, max(d2, d3));
+  return (d1 + d2 + d3 - minVal - maxVal);
+}
+
 void loop() {
-  // Escucha si un dispositivo central (tu smartphone con nRF Connect) se conecta
   BLEDevice central = BLE.central();
 
-  // Si hay un teléfono conectado
   if (central) {
-    // Mientras la conexión siga abierta
     while (central.connected()) {
       
-      // -------------------------------------------------------------
       // 1. GESTIÓN DE COMANDOS DESDE LA APP
-      // -------------------------------------------------------------
-        // Comprueba si la app escribió una trama nueva en la característica
-        if (controlCharacteristic.written()) {
+      if (controlCharacteristic.written()) {
         const int largo = controlCharacteristic.valueLength();
         byte trama[4];
 
         if (largo == 4) {
           controlCharacteristic.readValue(trama, 4);
           procesarTrama(trama, largo);
-        } else {
-          Serial.print("Trama RECHAZADA: largo incorrecto (");
-          Serial.print(largo);
-          Serial.println(", esperado 4)");
         }
       }
 
-      // -------------------------------------------------------------
-      // 2. LÓGICA DE PROXIMIDAD (Solo si el sistema está encendido)
-      // -------------------------------------------------------------
+      // 2. LÓGICA DE PROXIMIDAD (Si el sistema está encendido)
       if (sistemaActivo) {
-        // Dispara un pulso ultrasónico limpio de 10 microsegundos con el pin TRIG
-        digitalWrite(trigPin, LOW);
-        delayMicroseconds(2);
-        digitalWrite(trigPin, HIGH);
-        delayMicroseconds(10);
-        digitalWrite(trigPin, LOW);
+        distancia = medirDistanciaFiltrada();
 
-        // Mide el tiempo de ida y vuelta del rebote en microsegundos
-        // Se añade un timeout de 30000 us (~5 m) para evitar bloqueos si no hay rebote
-        duracion = pulseIn(echoPin, HIGH, 30000);
+        // Mostrar medición en Monitor Serie cada 500 ms
+        if (millis() - ultimoTiempoMedicion >= 500) {
+          ultimoTiempoMedicion = millis();
+          Serial.print("Sensor HC-SR04 (Filtrado) -> Distancia: ");
+          Serial.print(distancia);
+          Serial.println(" cm");
+        }
 
-         // Convierte el tiempo medido a distancia en centímetros
-         // Velocidad del sonido = 0.034 cm/us; se divide entre 2 (ida y vuelta)
-         distancia = duracion * 0.034 / 2;
+        // Envía la medición actual como notificación BLE a la App
+        enviarDistancia();
 
-         // Envía la medición actual como un valor entero mediante una notificación BLE
-         // para que la aplicación pueda recibirla posteriormente.
-         enviarDistancia();
-
-        // CASO 1: Zona segura (> 20 cm o fuera de rango)
-        if (distancia > umbralVerde || distancia == 0) {
+        // Estado de LEDs y Buzzer según distancia
+        if (distancia > umbralVerde) {
           digitalWrite(ledVerde, HIGH);
           digitalWrite(ledAmarillo, LOW);
           digitalWrite(ledRojo, LOW);
-          noTone(buzzerSignal); // Silencio
-        } 
-        // CASO 2: Zona de precaución (entre 8 cm y 20 cm)
-        else if (distancia > umbralAmarillo && distancia <= umbralVerde) {
+          noTone(buzzerSignal);
+          digitalWrite(buzzerSignal, LOW);
+        } else if (distancia > umbralAmarillo && distancia <= umbralVerde) {
           digitalWrite(ledVerde, LOW);
           digitalWrite(ledAmarillo, HIGH);
           digitalWrite(ledRojo, LOW);
-          tone(buzzerSignal, 2000, 150); // Beep intermitente a 2 kHz durante 150 ms
-        } 
-        // CASO 3: Zona de peligro / colisión (7 cm o menos)
-        else {
+          tone(buzzerSignal, 2000, 150);
+          digitalWrite(buzzerSignal, HIGH);
+          delay(100);
+          digitalWrite(buzzerSignal, LOW);
+        } else {
           digitalWrite(ledVerde, LOW);
           digitalWrite(ledAmarillo, LOW);
           digitalWrite(ledRojo, HIGH);
-          tone(buzzerSignal, 3000); // Tono agudo continuo a 3 kHz
+          tone(buzzerSignal, 3000);
+          digitalWrite(buzzerSignal, HIGH);
         }
       }
 
-      // Pequeña pausa para estabilizar las lecturas y no saturar el bus BLE
-      delay(100);
+      delay(120);
     }
 
-    // -------------------------------------------------------------
-    // AL DESCONECTARSE
-    // -------------------------------------------------------------
-    // Si la app se desconecta o sale de rango, se apaga el sistema por seguridad
     sistemaActivo = false;
     apagarTodo();
     Serial.println("Desconectado de la app.");
   }
 }
 
-// ==========================================
-// VALIDACIÓN Y EJECUCIÓN DEL PROTOCOLO
-// ==========================================
 bool comprobarTrama(const byte trama[], int largo) {
-  if (largo != 4) {
-    Serial.println("Trama RECHAZADA: largo incorrecto");
-    return false;
-  }
-
-  if (trama[0] != 0xA5) {
-    Serial.println("Trama RECHAZADA: cabecera incorrecta");
-    return false;
-  }
-
+  if (largo != 4 || trama[0] != 0xA5) return false;
   const byte comando = trama[1];
   const byte valor = trama[2];
-  const byte firmaEsperada = comando ^ valor;
-  if (trama[3] != firmaEsperada) {
-    Serial.println("Trama RECHAZADA: firma incorrecta");
-    return false;
-  }
-
-  const bool comandoValido =
-    (comando == 0x10 && (valor == 0x01 || valor == 0x02)) ||
-    (comando == 0x11 && (valor == 0x01 || valor == 0x02));
-  if (!comandoValido) {
-    Serial.println("Trama RECHAZADA: comando o valor no permitido");
-    return false;
-  }
-
-  return true;
+  return (trama[3] == (comando ^ valor));
 }
 
 void procesarTrama(const byte trama[], int largo) {
@@ -248,19 +222,18 @@ void parpadearLeds() {
     digitalWrite(ledRojo, LOW);
     delay(180);
   }
+  if (!sistemaActivo) apagarTodo();
 }
 
 void emitirPitido() {
   tone(buzzerSignal, 2000);
+  digitalWrite(buzzerSignal, HIGH);
   delay(1000);
   noTone(buzzerSignal);
+  digitalWrite(buzzerSignal, LOW);
+  if (!sistemaActivo) apagarTodo();
 }
 
-// ==========================================
-// ENVÍO DE DISTANCIA A LA APLICACIÓN
-// ==========================================
-// Envía la distancia como un único valor int convertido al byte de datos del protocolo.
-// El protocolo actual reserva un byte para el valor, por lo que se limita a 0..255 cm.
 void enviarDistancia() {
   const byte tipoDistancia = 0x10;
   const int distanciaEnviada = constrain(distancia, 0, 255);
@@ -271,13 +244,10 @@ void enviarDistancia() {
   distanceCharacteristic.writeValue(trama, 4);
 }
 
-// ==========================================
-// FUNCIÓN AUXILIAR: apagarTodo
-// ==========================================
-// Pone todos los LEDs a nivel LOW y silencia el buzzer
 void apagarTodo() {
   digitalWrite(ledVerde, LOW);
   digitalWrite(ledAmarillo, LOW);
   digitalWrite(ledRojo, LOW);
   noTone(buzzerSignal);
+  digitalWrite(buzzerSignal, LOW);
 }

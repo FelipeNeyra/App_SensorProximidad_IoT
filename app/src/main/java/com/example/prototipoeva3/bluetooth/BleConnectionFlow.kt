@@ -2,7 +2,7 @@ package com.example.prototipoeva3.bluetooth
 
 import java.util.UUID
 
-private const val DEFAULT_SCAN_DURATION_MILLIS = 10_000L
+private const val DEFAULT_SCAN_DURATION_MILLIS = 60_000L
 
 const val DEFAULT_RETRYING_SCAN_DURATION_MILLIS = 5_000L
 

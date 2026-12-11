@@ -1,0 +1,88 @@
+================================================================================
+           GUIA DE ARQUITECTURA Y DEFENSA DEL PROYECTO
+================================================================================
+Proyecto: App_SensorProximidad_IoT (PrototipoEVA3)
+Plataforma: Android (Jetpack Compose + Kotlin + Firebase + BLE)
+================================================================================
+
+--------------------------------------------------------------------------------
+1. RESUMEN EJECUTIVO PARA LA DEFENSA DEMOSTRATIVA
+--------------------------------------------------------------------------------
+Este proyecto implementa un sistema IoT integral para asistencia de aparcamiento
+y monitoreo de seguridad vehicular. Conecta un smartphone Android a un circuito
+Arduino UNO R4 WiFi mediante Bluetooth Low Energy (BLE), permitiendo:
+  a) Medir la distancia en tiempo real con un sensor ultrasónico HC-SR04.
+  b) Mostrar un semáforo visual dinámico y alertas sonoras según la distancia.
+  c) Enviar comandos de control remoto desde la app (Encender, Apagar, Leds, Buzzer).
+  d) Registrar las mediciones y alertas en la nube con Firebase Firestore.
+  e) Encriptar datos sensibles del usuario con AES-256 bajo la norma ISO 27001.
+
+--------------------------------------------------------------------------------
+2. UBICACION DE ARCHIVOS Y FUNCIONALIDADES
+--------------------------------------------------------------------------------
+Todo el código Android se encuentra en:
+app/src/main/java/com/example/prototipoeva3/
+
+- ui/screens/ConfigurationScreen.kt (MENÚ PRINCIPAL Y AJUSTES)
+  * Muestra el menú con 4 botones redondeados simétricos:
+    1. Conexión WIFI (Activa)
+    2. Conexión Bluetooth (Activa)
+    3. Sensor (Navega a la pantalla del conductor)
+    4. Contacto de Seguridad (Despliega el formulario para vincular supervisor)
+  * Contiene la función para vincular/desvincular correo y teléfono del supervisor,
+    encriptados automáticamente con AES-256.
+
+- ui/screens/ValuesScreen.kt (PANTALLA DEL CONDUCTOR / MEDICIÒN EN VIVO)
+  * Sección Superior: Semáforo visual (Verde, Amarillo, Rojo), número de
+    distancia en centímetros e indicador de trama BLE recibida en vivo.
+  * Sección de Control: 4 accesos rápidos de envío de tramas BLE:
+    - ⚡ Encender (Trama: A5 10 01 11)
+    - 🛑 Apagar (Trama: A5 10 02 12)
+    - 💡 Leds (Trama: A5 11 01 10)
+    - 🔔 Buzzer (Trama: A5 11 02 13)
+  * Sección Inferior: Estado de conexión automática BLE y dispositivo encontrado.
+
+- ui/screens/SecurityMonitorScreen.kt (PANEL DE SUPERVISIÓN DE SEGURIDAD)
+  * Muestra en tiempo real la última distancia del vehículo y su estado.
+  * Historial en vivo de mediciones y feed de alertas por cambios bruscos.
+  * Aplica la función maskEmail() (ej: c***r@eva3.cl) para proteger la privacidad
+    del usuario según la norma ISO 27001.
+
+- bluetooth/ (COMUNICACIÓN CON ARDUINO)
+  * ControlProtocol.kt : Construye y valida tramas de 4 bytes con checksum XOR.
+    Incluye parseIncomingSensorFrame() para procesar las notificaciones.
+  * BleIoT.kt : Adaptador GATT nativo. Maneja suscripciones notificables (CCCD)
+    y envío de bytes sin bloqueo de transmisión.
+  * BleConnectionFlow.kt : Búsqueda y conexión automática a "ALARMA_DISTANCIA".
+
+- security/ (SEGURIDAD Y CIFRADO)
+  * DataEncryptionManager.kt : Servicio de encriptación simétrica AES-256-GCM.
+    Protege datos personales antes de guardarlos en Firestore.
+
+- parking/ (PERSISTENCIA Y ALERTAS EN LA NUBE)
+  * ParkingRepository.kt : Guarda registros en las colecciones "Aparcamiento",
+    "Cambio_Brusco" y "Alerta" de Firebase Firestore.
+
+--------------------------------------------------------------------------------
+3. PROTOCOLO DE TRAMAS BLE Y UMBRALES DE APARCAMIENTO
+--------------------------------------------------------------------------------
+Trama fija de 4 Bytes: [0xA5] [Comando/Tipo] [Valor/Distancia] [Checksum XOR]
+
+Umbrales Reales de Estacionamiento:
+  - Zona Segura (Verde)      : Distancia > 50 cm (Libre de peligro)
+  - Zona Precaución (Amarillo): Distancia entre 10 cm y 50 cm (Aparcamiento activo)
+  - Zona Peligro (Rojo)       : Distancia <= 10 cm (Colisión / Detener vehículo)
+  - Distancias > 55 cm        : Se acotan a 100 cm para eliminar ruido en el vacío.
+
+Doble Filtro Anti-Ruido:
+  1. Filtro de Mediana en Arduino (3 muestras rápidas del sensor ultrasónico).
+  2. Filtro de Media Móvil (EMA) en Android para transiciones suaves en la pantalla.
+
+--------------------------------------------------------------------------------
+4. PRUEBAS UNITARIAS AUTOMATIZADAS
+--------------------------------------------------------------------------------
+Total: 64+ pruebas unitarias ejecutadas pasando al 100%.
+Ubicación: app/src/test/java/com/example/prototipoeva3/
+Aseguran la estabilidad de la lógica de tramas, cifrado AES-256 y permisos.
+
+================================================================================

@@ -108,18 +108,20 @@ fun ValuesScreen(
     var sendState by remember { mutableStateOf(ControlSendState()) }
     var commandInput by rememberSaveable { mutableStateOf("10") }
     var valueInput by rememberSaveable { mutableStateOf("01") }
+    var lastReceivedFrameHex by remember { mutableStateOf<String?>(null) }
 
     // Tracking states for abrupt distance reduction detection (< 1 second)
     var dragStartDistance by remember { mutableFloatStateOf(50f) }
     var dragStartTimeMs by remember { mutableLongStateOf(0L) }
     var suddenChangeTriggeredForCurrentDrag by remember { mutableStateOf(false) }
+    var lastAutoSaveTimeMs by remember { mutableLongStateOf(0L) }
 
     val coroutineScope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
 
-    val isRedActive = distance <= 33f
-    val isYellowActive = distance > 33f && distance <= 66f
-    val isGreenActive = distance > 66f
+    val isRedActive = distance <= 10f
+    val isYellowActive = distance > 10f && distance <= 50f
+    val isGreenActive = distance > 50f
 
     val redColor by animateColorAsState(
         if (isRedActive) Color(0xFFE53935) else Color(0xFF5C1D1D),
@@ -176,6 +178,82 @@ fun ValuesScreen(
         )
     }
 
+    val handleDistanceUpdate: (Float) -> Unit = { rawTarget ->
+        // Si la lectura supera 55 cm (espacio libre), fijar a 100 cm (Zona Segura) para evitar ruido de fondo
+        val clampedTarget = if (rawTarget > 55f) 100f else rawTarget.coerceIn(0f, 100f)
+        val rawDistance = clampedTarget
+        // Filtro suavizado de media móvil ponderada para eliminar rebotes y ruido del sensor
+        val newDistance = if (Math.abs(distance - rawDistance) > 30f) {
+            rawDistance
+        } else {
+            (distance * 0.6f + rawDistance * 0.4f)
+        }
+        val now = System.currentTimeMillis()
+        if (!isTracking) {
+            isTracking = true
+            dragStartDistance = distance
+            dragStartTimeMs = now
+            suddenChangeTriggeredForCurrentDrag = false
+        }
+
+        val dropCm = dragStartDistance - newDistance
+        val timeDelta = now - dragStartTimeMs
+
+        // Check for sudden abrupt distance reduction (< 1 second and drop >= 20 cm)
+        if (!suddenChangeTriggeredForCurrentDrag && dropCm >= 20f && timeDelta in 1..1000L) {
+            suddenChangeTriggeredForCurrentDrag = true
+            val startDist = dragStartDistance
+            val deltaMs = timeDelta
+            coroutineScope.launch {
+                isSaving = true
+                val result = parkingRepository.saveSuddenChangeRecord(
+                    initialDistanceCm = startDist,
+                    finalDistanceCm = newDistance,
+                    timeDeltaMs = deltaMs,
+                    ubicacionModo = selectedSensorLocation,
+                    nota = parkingNote,
+                )
+                isSaving = false
+                saveStatusMessage = result.fold(
+                    onSuccess = { record ->
+                        defaultSavedSuddenChangePattern.format(record.id)
+                    },
+                    onFailure = {
+                        "Error en Cambio_Brusco: ${it.localizedMessage}"
+                    },
+                )
+            }
+        } else if (newDistance > distance) {
+            dragStartDistance = newDistance
+            dragStartTimeMs = now
+            suddenChangeTriggeredForCurrentDrag = false
+        }
+
+        val previousDistance = distance
+        distance = newDistance
+
+        if (autoSaveEnabled && (Math.abs(previousDistance - newDistance) >= 2f || now - lastAutoSaveTimeMs >= 3000L)) {
+            lastAutoSaveTimeMs = now
+            coroutineScope.launch {
+                isSaving = true
+                val result = parkingRepository.saveParkingRecord(
+                    distanceCm = newDistance,
+                    ubicacionModo = selectedSensorLocation,
+                    nota = parkingNote,
+                )
+                isSaving = false
+                saveStatusMessage = result.fold(
+                    onSuccess = { record ->
+                        defaultSavedSuccessPattern.format(record.id)
+                    },
+                    onFailure = {
+                        "Error en Aparcamiento: ${it.localizedMessage}"
+                    },
+                )
+            }
+        }
+    }
+
     val bleListener = remember(bleIoT) {
         object : BleIoTListener {
             override fun onStateChanged(state: BleGattState) {
@@ -218,9 +296,11 @@ fun ValuesScreen(
             }
 
             override fun onDataReceived(data: ByteArray) {
+                val hex = com.example.prototipoeva3.bluetooth.frameToHex(data)
+                lastReceivedFrameHex = hex
                 val parsed = com.example.prototipoeva3.bluetooth.parseIncomingSensorFrame(data)
                 parsed.getOrNull()?.let { sensorValue ->
-                    distance = sensorValue.toFloat().coerceIn(0f, 100f)
+                    handleDistanceUpdate(sensorValue.toFloat())
                 }
             }
         }
@@ -353,94 +433,110 @@ fun ValuesScreen(
                 color = Color.White,
                 )
 
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+            // 1. SECCIÓN ARRIBA: Semáforo y Medición de Distancia
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Color(0xFF1E1E1E),
+                shadowElevation = 8.dp,
+                modifier = Modifier.padding(4.dp),
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = stringResource(R.string.ble_connection_section_title),
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF0D47A1),
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(redColor),
                     )
-                    OutlinedTextField(
-                        value = serviceUuid,
-                        onValueChange = { serviceUuid = it },
-                        label = { Text(stringResource(R.string.ble_uuid_label)) },
-                        placeholder = { Text(stringResource(R.string.ble_uuid_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(yellowColor),
                     )
-                    if (bleMessage != null) {
-                        var exposeMessage = bleMessage
-                        var title = "Intento N°$scanAttempt - Máximo: $MAX_AUTOMATIC_SCAN_ATTEMPTS"
-                        if (scanAttempt < MAX_AUTOMATIC_SCAN_ATTEMPTS &&
-                            bleScanState.status != BleScanStatus.Scanning &&
-                            arduinoDevice == null
-                        ) {
-                            exposeMessage = "Reintentando búsqueda a continuación."
-                        } else if (scanAttempt >= MAX_AUTOMATIC_SCAN_ATTEMPTS && arduinoDevice == null) {
-                            title = "Finalización de búsqueda"
-                        }
-
-                        Text(
-                            text = title,
-                            color = Color(0xFF0D47A1),
-                            fontWeight = FontWeight.SemiBold,
-                        )
-
-                        Text(
-                            text = exposeMessage,
-                            color = if (bleScanState.status == BleScanStatus.DeviceFound) {
-                                Color(0xFF2E7D32)
-                            } else {
-                                Color.Black
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                    bleScanState.devices.forEach { device ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    R.string.ble_device_format,
-                                    device.name ?: "BLE",
-                                    device.address,
-                                ),
-                                color = Color.DarkGray,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                    if (selectedDevice != null) {
-                        Text(
-                            text = when (gattState) {
-                                BleGattState.Disconnected -> stringResource(R.string.control_connection_not_connected)
-                                BleGattState.Connecting -> stringResource(R.string.control_connection_connecting)
-                                BleGattState.Discovering -> stringResource(R.string.control_connection_discovering)
-                                BleGattState.Ready -> stringResource(R.string.control_connection_ready)
-                                BleGattState.Error -> stringResource(R.string.control_connection_error)
-                            },
-                            color = if (gattState == BleGattState.Ready) {
-                                Color(0xFF2E7D32)
-                            } else {
-                                Color(0xFF0D47A1)
-                            },
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(greenColor),
+                    )
                 }
             }
 
+            // Lectura de Distancia en vivo
+            Text(
+                text = stringResource(R.string.distance_format, distance.toInt()),
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+            )
+
+            if (gattState == BleGattState.Ready) {
+                Text(
+                    text = "📡 Transmisión en vivo desde el sensor Arduino",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFC8E6C9),
+                )
+                if (lastReceivedFrameHex != null) {
+                    Text(
+                        text = "Trama BLE recibida: $lastReceivedFrameHex",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFFFFF59D),
+                    )
+                }
+            }
+
+            // Banner de Estado de Monitoreo
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = when {
+                        isSaving -> Color(0xFF1565C0)
+                        isTracking -> Color(0xFFFF8F00)
+                        saveStatusMessage != null -> Color(0xFF2E7D32)
+                        else -> Color(0x33FFFFFF)
+                    },
+                ),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(
+                        text = when {
+                            isSaving -> stringResource(R.string.saving_firestore_status)
+                            isTracking -> stringResource(
+                                R.string.tracking_active_status,
+                                distance.toInt(),
+                            )
+                            saveStatusMessage != null -> saveStatusMessage!!
+                            else -> "Monitoreo en vivo activo"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                    )
+                }
+            }
+
+            // 2. SECCIÓN ABAJO: Botones de Control BLE
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -454,21 +550,6 @@ fun ValuesScreen(
                         text = stringResource(R.string.control_panel_title),
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF0D47A1),
-                    )
-                    Text(
-                        text = when (gattState) {
-                            BleGattState.Disconnected -> stringResource(R.string.control_connection_not_connected)
-                            BleGattState.Connecting -> stringResource(R.string.control_connection_connecting)
-                            BleGattState.Discovering -> stringResource(R.string.control_connection_discovering)
-                            BleGattState.Ready -> stringResource(R.string.control_connection_ready)
-                            BleGattState.Error -> stringResource(R.string.control_connection_error)
-                        },
-                        color = if (gattState == BleGattState.Ready) {
-                            Color(0xFF2E7D32)
-                        } else {
-                            Color.Black
-                        },
-                        fontWeight = FontWeight.SemiBold,
                     )
 
                     val sendFrameAction: (String, String) -> Unit = { cmd, valStr ->
@@ -573,6 +654,70 @@ fun ValuesScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
+                }
+            }
+
+            // 3. SECCIÓN MÁS ABAJO: Conexión Automática BLE
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.ble_connection_section_title),
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF0D47A1),
+                    )
+                    if (bleMessage != null) {
+                        Text(
+                            text = bleMessage,
+                            color = if (bleScanState.status == BleScanStatus.DeviceFound || gattState == BleGattState.Ready) {
+                                Color(0xFF2E7D32)
+                            } else {
+                                Color(0xFF0D47A1)
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    bleScanState.devices.forEach { device ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.ble_device_format,
+                                    device.name ?: "BLE",
+                                    device.address,
+                                ),
+                                color = Color.DarkGray,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    if (selectedDevice != null) {
+                        Text(
+                            text = when (gattState) {
+                                BleGattState.Disconnected -> stringResource(R.string.control_connection_not_connected)
+                                BleGattState.Connecting -> stringResource(R.string.control_connection_connecting)
+                                BleGattState.Discovering -> stringResource(R.string.control_connection_discovering)
+                                BleGattState.Ready -> stringResource(R.string.control_connection_ready)
+                                BleGattState.Error -> stringResource(R.string.control_connection_error)
+                            },
+                            color = if (gattState == BleGattState.Ready) {
+                                Color(0xFF2E7D32)
+                            } else {
+                                Color(0xFF0D47A1)
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                     if (gattState != BleGattState.Disconnected) {
                         Button(
                             onClick = {
@@ -591,266 +736,7 @@ fun ValuesScreen(
                 }
             }
 
-            // Traffic light housing (Red, Yellow, Green)
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = Color(0xFF1E1E1E),
-                shadowElevation = 8.dp,
-                modifier = Modifier.padding(4.dp),
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .background(redColor),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .background(yellowColor),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .background(greenColor),
-                    )
-                }
-            }
-
-            // Distance value display
-            Text(
-                text = stringResource(R.string.distance_format, distance.toInt()),
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-            )
-
-            // Tracking and Firestore Status Banner
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = when {
-                        isSaving -> Color(0xFF1565C0)
-                        isTracking -> Color(0xFFFF8F00)
-                        saveStatusMessage != null -> Color(0xFF2E7D32)
-                        else -> Color(0x33FFFFFF)
-                    },
-                ),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    if (isSaving) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp,
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                    }
-                    Text(
-                        text = when {
-                            isSaving -> stringResource(R.string.saving_firestore_status)
-                            isTracking -> stringResource(
-                                R.string.tracking_active_status,
-                                distance.toInt(),
-                            )
-                            saveStatusMessage != null -> saveStatusMessage!!
-                            else -> stringResource(R.string.tracking_idle_status)
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                    )
-                }
-            }
-
-            // Interactive Controls Section (Rúbrica 2.1.1.2)
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.sensor_simulator_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF0D47A1),
-                    )
-
-                    // 1. Switch: Auto-save toggle
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.auto_save_label),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.Black,
-                        )
-                        Switch(
-                            checked = autoSaveEnabled,
-                            onCheckedChange = { autoSaveEnabled = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = Color(0xFF1E88E5),
-                            ),
-                        )
-                    }
-
-                    // 2. RadioButtons: Sensor Location Selection
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = stringResource(R.string.sensor_location_title),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.Black,
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(
-                                    selected = selectedSensorLocation == "Frontal",
-                                    onClick = { selectedSensorLocation = "Frontal" },
-                                    colors = RadioButtonDefaults.colors(selectedColor = Color(0xFF1E88E5)),
-                                )
-                                Text(
-                                    text = stringResource(R.string.sensor_frontal),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(
-                                    selected = selectedSensorLocation == "Trasero",
-                                    onClick = { selectedSensorLocation = "Trasero" },
-                                    colors = RadioButtonDefaults.colors(selectedColor = Color(0xFF1E88E5)),
-                                )
-                                Text(
-                                    text = stringResource(R.string.sensor_trasero),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
-                        }
-                    }
-
-                    // 3. OutlinedTextField (EditText): Parking Note / Location
-                    OutlinedTextField(
-                        value = parkingNote,
-                        onValueChange = { parkingNote = it },
-                        label = { Text(stringResource(R.string.parking_note_label)) },
-                        placeholder = { Text(stringResource(R.string.parking_note_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color(0xFF1E88E5),
-                            focusedLabelColor = Color(0xFF1E88E5),
-                        ),
-                    )
-
-                    // 4. Slider: Proximity Distance Variation & Sudden Change Detection (<1s)
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Slider(
-                            value = distance,
-                            onValueChange = { newDistance ->
-                                val now = System.currentTimeMillis()
-                                if (!isTracking) {
-                                    isTracking = true
-                                    dragStartDistance = distance
-                                    dragStartTimeMs = now
-                                    suddenChangeTriggeredForCurrentDrag = false
-                                }
-
-                                val dropCm = dragStartDistance - newDistance
-                                val timeDelta = now - dragStartTimeMs
-
-                                // Check for sudden abrupt distance reduction (< 1 second and drop >= 20 cm)
-                                if (!suddenChangeTriggeredForCurrentDrag && dropCm >= 20f && timeDelta in 1..1000L) {
-                                    suddenChangeTriggeredForCurrentDrag = true
-                                    val startDist = dragStartDistance
-                                    val deltaMs = timeDelta
-                                    coroutineScope.launch {
-                                        isSaving = true
-                                        val result = parkingRepository.saveSuddenChangeRecord(
-                                            initialDistanceCm = startDist,
-                                            finalDistanceCm = newDistance,
-                                            timeDeltaMs = deltaMs,
-                                            ubicacionModo = selectedSensorLocation,
-                                            nota = parkingNote,
-                                        )
-                                        isSaving = false
-                                        saveStatusMessage = result.fold(
-                                            onSuccess = { record ->
-                                                defaultSavedSuddenChangePattern.format(record.id)
-                                            },
-                                            onFailure = {
-                                                "Error en Cambio_Brusco: ${it.localizedMessage}"
-                                            },
-                                        )
-                                    }
-                                } else if (newDistance > distance) {
-                                    // Distance increased: reset reference point for sudden drop evaluation
-                                    dragStartDistance = newDistance
-                                    dragStartTimeMs = now
-                                    suddenChangeTriggeredForCurrentDrag = false
-                                }
-
-                                distance = newDistance
-                            },
-                            onValueChangeFinished = {
-                                isTracking = false
-                                if (autoSaveEnabled && !suddenChangeTriggeredForCurrentDrag) {
-                                    coroutineScope.launch {
-                                        isSaving = true
-                                        val result = parkingRepository.saveParkingRecord(
-                                            distanceCm = distance,
-                                            ubicacionModo = selectedSensorLocation,
-                                            nota = parkingNote,
-                                        )
-                                        isSaving = false
-                                        saveStatusMessage = result.fold(
-                                            onSuccess = { record ->
-                                                defaultSavedSuccessPattern.format(record.id)
-                                            },
-                                            onFailure = {
-                                                "Error al guardar en Firestore: ${it.localizedMessage}"
-                                            },
-                                        )
-                                    }
-                                }
-                            },
-                            valueRange = 0f..100f,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color(0xFF1E88E5),
-                                activeTrackColor = Color(0xFF1E88E5),
-                            ),
-                        )
-                    }
-                }
-            }
+            // 4. SECCIÓN CONTACTO DE SEGURIDAD (VINCULACIÓN CIFRADA AES-256)
         }
     }
 }
