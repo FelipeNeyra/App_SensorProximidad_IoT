@@ -41,6 +41,15 @@ BLECharacteristic controlCharacteristic(
   4
 );
 
+// Característica BLE notificable para enviar la distancia medida a la aplicación.
+// La trama enviada mantiene el mismo formato de cuatro bytes:
+// cabecera, tipo de dato, distancia y firma XOR.
+BLECharacteristic distanceCharacteristic(
+  "19B10002-E8F2-537E-4F6C-D104768A1214",
+  BLENotify,
+  4
+);
+
 // ==========================================
 // FUNCIÓN SETUP: Se ejecuta una sola vez al arrancar
 // ==========================================
@@ -71,6 +80,7 @@ void setup() {
   // Asocia la característica al servicio, y el servicio a la pila BLE
   BLE.setAdvertisedService(controlService);
   controlService.addCharacteristic(controlCharacteristic);
+  controlService.addCharacteristic(distanceCharacteristic);
   BLE.addService(controlService);
 
   // Comienza a emitir señales publicitarias (advertising) para que la app lo detecte
@@ -123,9 +133,13 @@ void loop() {
         // Se añade un timeout de 30000 us (~5 m) para evitar bloqueos si no hay rebote
         duracion = pulseIn(echoPin, HIGH, 30000);
 
-        // Convierte el tiempo medido a distancia en centímetros
-        // Velocidad del sonido = 0.034 cm/us; se divide entre 2 (ida y vuelta)
-        distancia = duracion * 0.034 / 2;
+         // Convierte el tiempo medido a distancia en centímetros
+         // Velocidad del sonido = 0.034 cm/us; se divide entre 2 (ida y vuelta)
+         distancia = duracion * 0.034 / 2;
+
+         // Envía la medición actual como un valor entero mediante una notificación BLE
+         // para que la aplicación pueda recibirla posteriormente.
+         enviarDistancia();
 
         // CASO 1: Zona segura (> 20 cm o fuera de rango)
         if (distancia > umbralVerde || distancia == 0) {
@@ -240,6 +254,21 @@ void emitirPitido() {
   tone(buzzerSignal, 2000);
   delay(1000);
   noTone(buzzerSignal);
+}
+
+// ==========================================
+// ENVÍO DE DISTANCIA A LA APLICACIÓN
+// ==========================================
+// Envía la distancia como un único valor int convertido al byte de datos del protocolo.
+// El protocolo actual reserva un byte para el valor, por lo que se limita a 0..255 cm.
+void enviarDistancia() {
+  const byte tipoDistancia = 0x10;
+  const int distanciaEnviada = constrain(distancia, 0, 255);
+  const byte valorDistancia = (byte)distanciaEnviada;
+  const byte firma = tipoDistancia ^ valorDistancia;
+  byte trama[4] = { 0xA5, tipoDistancia, valorDistancia, firma };
+
+  distanceCharacteristic.writeValue(trama, 4);
 }
 
 // ==========================================

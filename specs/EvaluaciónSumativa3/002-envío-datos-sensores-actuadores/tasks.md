@@ -164,20 +164,20 @@ almacenamiento Firestore ni encriptación, porque están fuera de alcance.
 
 ## Arduino y validación
 
-- [ ] **T24. Adaptar la característica Arduino a tramas de cuatro bytes** — Modificar
+- [x] **T24. Adaptar la característica Arduino a tramas de cuatro bytes** — Modificar
   `Sensor_Proximidad_Comentado.ino` para recibir un arreglo de cuatro bytes sin cambiar
   los UUID del servicio y característica.
   **RF:** RF-3, RF-5.
   **Hecho cuando:** El sketch compila para UNO R4 WiFi y obtiene la trama completa antes
   de ejecutar una operación.
 
-- [ ] **T25. Implementar `comprobarTrama` en Arduino** — Validar largo, cabecera, firma,
+- [x] **T25. Implementar `comprobarTrama` en Arduino** — Validar largo, cabecera, firma,
   comando y valor en ese orden, informando por Monitor Serie cada rechazo.
   **RF:** RF-5, RF-6.
   **Hecho cuando:** Las cuatro tramas válidas son aceptadas y las inválidas se rechazan
   con un motivo específico sin accionar actuadores.
 
-- [ ] **T26. Implementar funciones físicas de actuadores** — Asociar las cuatro
+- [x] **T26. Implementar funciones físicas de actuadores** — Asociar las cuatro
   combinaciones a encendido, apagado, parpadeo LED y pitido, manteniendo apagado seguro
   al desconectar.
   **RF:** RF-3, RF-6, RNF-2.
@@ -195,7 +195,7 @@ almacenamiento Firestore ni encriptación, porque están fuera de alcance.
   **RF:** RF-1, RF-2, RF-3, RF-4, RF-5, RF-6.
   **Hecho cuando:** `testDebugUnitTest` y `assembleDebug` terminan con `BUILD SUCCESSFUL`.
 
-- [ ] **T29. Validar manualmente las cuatro operaciones** — Conectar un teléfono físico
+- [x] **T29. Validar manualmente las cuatro operaciones** — Conectar un teléfono físico
   al UNO R4 WiFi, enviar las cuatro tramas desde `ValuesScreen` y revisar Monitor Serie,
   LEDs y buzzer.
   **RF:** RF-1, RF-2, RF-3, RF-4, RF-5, RF-6.

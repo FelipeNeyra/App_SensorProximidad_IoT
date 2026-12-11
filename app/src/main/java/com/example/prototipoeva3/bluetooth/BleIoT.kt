@@ -147,6 +147,7 @@ class AndroidBleIoT(context: Context) : BleIoT {
         }
     }
 
+    @SuppressLint("MissingPermission")
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(
             gatt: BluetoothGatt,
@@ -253,7 +254,7 @@ class AndroidBleIoT(context: Context) : BleIoT {
         characteristic: BluetoothGattCharacteristic,
     ) {
         gatt.setCharacteristicNotification(characteristic, true)
-        val cccdUuid = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+        val cccdUuid = UUID.fromString(ARDUINO_SERVICE_UUID)
         val descriptor = characteristic.getDescriptor(cccdUuid)
         if (descriptor != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

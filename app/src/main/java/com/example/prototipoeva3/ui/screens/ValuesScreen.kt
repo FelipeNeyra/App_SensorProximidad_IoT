@@ -34,8 +34,10 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.prototipoeva3.R
 import com.example.prototipoeva3.bluetooth.ARDUINO_SERVICE_UUID
+import com.example.prototipoeva3.bluetooth.DEFAULT_RETRYING_SCAN_DURATION_MILLIS
 import com.example.prototipoeva3.bluetooth.BleGattState
 import com.example.prototipoeva3.bluetooth.BleIoT
 import com.example.prototipoeva3.bluetooth.BleIoTListener
@@ -73,8 +76,13 @@ import com.example.prototipoeva3.bluetooth.normalizeServiceUuid
 import com.example.prototipoeva3.bluetooth.operationForHex
 import com.example.prototipoeva3.bluetooth.reduceSendState
 import com.example.prototipoeva3.bluetooth.reduceScanState
+import com.example.prototipoeva3.bluetooth.ARDUINO_NAME_SYSTEM
+import com.example.prototipoeva3.bluetooth.MAX_AUTOMATIC_SCAN_ATTEMPTS
+import com.example.prototipoeva3.bluetooth.shouldResetAutomaticScanAttempts
+import com.example.prototipoeva3.bluetooth.shouldStartAutomaticScan
 import com.example.prototipoeva3.parking.FirebaseParkingRepository
 import com.example.prototipoeva3.parking.ParkingRepository
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -96,6 +104,7 @@ fun ValuesScreen(
     var bleScanState by remember { mutableStateOf(BleScanState()) }
     var selectedDevice by remember { mutableStateOf<com.example.prototipoeva3.bluetooth.FoundBleDevice?>(null) }
     var gattState by remember { mutableStateOf(BleGattState.Disconnected) }
+    var scanAttempt by rememberSaveable { mutableIntStateOf(0) }
     var sendState by remember { mutableStateOf(ControlSendState()) }
     var commandInput by rememberSaveable { mutableStateOf("10") }
     var valueInput by rememberSaveable { mutableStateOf("01") }
@@ -171,6 +180,13 @@ fun ValuesScreen(
         object : BleIoTListener {
             override fun onStateChanged(state: BleGattState) {
                 gattState = state
+                if (shouldResetAutomaticScanAttempts(state)) {
+                    scanAttempt = 0
+                    selectedDevice = null
+                    bleScanState = BleScanState()
+                } else {
+                    bleScanner.stopScan()
+                }
                 sendState = reduceSendState(
                     sendState,
                     ControlSendEvent.ConnectionChanged(
@@ -197,6 +213,7 @@ fun ValuesScreen(
             }
 
             override fun onError(message: String) {
+                gattState = BleGattState.Error
                 sendState = reduceSendState(sendState, ControlSendEvent.SendFailed(message))
             }
 
@@ -206,6 +223,73 @@ fun ValuesScreen(
                     distance = sensorValue.toFloat().coerceIn(0f, 100f)
                 }
             }
+        }
+    }
+
+    val arduinoDevice = bleScanState.devices.firstOrNull { device ->
+        device.name.equals(ARDUINO_NAME_SYSTEM, ignoreCase = true)
+    }
+
+    LaunchedEffect(gattState, bleScanState.status, scanAttempt, serviceUuid, arduinoDevice?.address) {
+        if (!shouldStartAutomaticScan(
+                gattState = gattState,
+                scanStatus = bleScanState.status,
+                attempts = scanAttempt,
+                arduinoFound = arduinoDevice != null,
+            )
+        ) {
+            return@LaunchedEffect
+        }
+
+        if (scanAttempt > 0) {
+            delay(DEFAULT_RETRYING_SCAN_DURATION_MILLIS)
+        }
+
+        if (!shouldStartAutomaticScan(
+                gattState = gattState,
+                scanStatus = bleScanState.status,
+                attempts = scanAttempt,
+                arduinoFound = arduinoDevice != null,
+            )
+        ) {
+            return@LaunchedEffect
+        }
+
+        val uuidResult = normalizeServiceUuid(serviceUuid)
+        when (
+            val validation = canStartBleScan(
+                permissionsGranted = bleScanner.hasRequiredPermissions(),
+                bluetoothAvailable = bleScanner.isBluetoothAvailable(),
+                serviceUuid = uuidResult,
+            )
+        ) {
+            com.example.prototipoeva3.bluetooth.BleScanValidation.Ready -> {
+                if (bleScanner.startScan(serviceUuid) { event ->
+                        bleScanState = reduceScanState(bleScanState, event)
+                    }
+                ) {
+                    scanAttempt++
+                }
+            }
+
+            com.example.prototipoeva3.bluetooth.BleScanValidation.InvalidUuid ->
+                bleScanState = bleScanState.copy(status = BleScanStatus.InvalidUuid)
+
+            com.example.prototipoeva3.bluetooth.BleScanValidation.MissingPermissions ->
+                bleScanState = bleScanState.copy(status = BleScanStatus.PermissionDenied)
+
+            com.example.prototipoeva3.bluetooth.BleScanValidation.BluetoothUnavailable ->
+                bleScanState = bleScanState.copy(status = BleScanStatus.BluetoothUnavailable)
+        }
+    }
+
+    LaunchedEffect(arduinoDevice?.address, gattState) {
+        if (arduinoDevice == null || gattState != BleGattState.Disconnected) return@LaunchedEffect
+
+        selectedDevice = arduinoDevice
+        bleScanner.stopScan()
+        if (!bleIoT.connect(arduinoDevice.address, bleListener)) {
+            gattState = BleGattState.Error
         }
     }
 
@@ -291,43 +375,33 @@ fun ValuesScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Button(
-                        onClick = {
-                            val uuidResult = normalizeServiceUuid(serviceUuid)
-                            when (
-                                val validation = canStartBleScan(
-                                    permissionsGranted = bleScanner.hasRequiredPermissions(),
-                                    bluetoothAvailable = bleScanner.isBluetoothAvailable(),
-                                    serviceUuid = uuidResult,
-                                )
-                            ) {
-                                com.example.prototipoeva3.bluetooth.BleScanValidation.Ready -> {
-                                    bleScanner.startScan(serviceUuid) { event ->
-                                        bleScanState = reduceScanState(bleScanState, event)
-                                    }
-                                }
-                                com.example.prototipoeva3.bluetooth.BleScanValidation.InvalidUuid ->
-                                    bleScanState = bleScanState.copy(status = BleScanStatus.InvalidUuid)
-                                com.example.prototipoeva3.bluetooth.BleScanValidation.MissingPermissions ->
-                                    bleScanState = bleScanState.copy(status = BleScanStatus.PermissionDenied)
-                                com.example.prototipoeva3.bluetooth.BleScanValidation.BluetoothUnavailable ->
-                                    bleScanState = bleScanState.copy(status = BleScanStatus.BluetoothUnavailable)
-                            }
-                        },
-                        enabled = bleScanState.status != BleScanStatus.Scanning,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(stringResource(R.string.ble_search_action))
-                    }
                     if (bleMessage != null) {
+                        var exposeMessage = bleMessage
+                        var title = "Intento N°$scanAttempt - Máximo: $MAX_AUTOMATIC_SCAN_ATTEMPTS"
+                        if (scanAttempt < MAX_AUTOMATIC_SCAN_ATTEMPTS &&
+                            bleScanState.status != BleScanStatus.Scanning &&
+                            arduinoDevice == null
+                        ) {
+                            exposeMessage = "Reintentando búsqueda a continuación."
+                        } else if (scanAttempt >= MAX_AUTOMATIC_SCAN_ATTEMPTS && arduinoDevice == null) {
+                            title = "Finalización de búsqueda"
+                        }
+
                         Text(
-                            text = bleMessage,
+                            text = title,
+                            color = Color(0xFF0D47A1),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+
+                        Text(
+                            text = exposeMessage,
                             color = if (bleScanState.status == BleScanStatus.DeviceFound) {
                                 Color(0xFF2E7D32)
                             } else {
-                                Color(0xFF0D47A1)
+                                Color.Black
                             },
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
                         )
                     }
                     bleScanState.devices.forEach { device ->
@@ -345,31 +419,22 @@ fun ValuesScreen(
                                 color = Color.DarkGray,
                                 modifier = Modifier.weight(1f),
                             )
-                            Button(
-                                onClick = {
-                                    selectedDevice = device
-                                    sendState = reduceSendState(
-                                        sendState,
-                                        ControlSendEvent.ConnectionChanged(
-                                            ControlConnectionState.Connecting,
-                                        ),
-                                    )
-                                    bleIoT.connect(device.address, bleListener)
-                                },
-                                enabled = gattState != BleGattState.Connecting &&
-                                    gattState != BleGattState.Discovering,
-                            ) {
-                                Text(stringResource(R.string.control_connect_action))
-                            }
                         }
                     }
                     if (selectedDevice != null) {
                         Text(
-                            text = stringResource(
-                                R.string.control_selected_device,
-                                selectedDevice?.address ?: "",
-                            ),
-                            color = Color(0xFF0D47A1),
+                            text = when (gattState) {
+                                BleGattState.Disconnected -> stringResource(R.string.control_connection_not_connected)
+                                BleGattState.Connecting -> stringResource(R.string.control_connection_connecting)
+                                BleGattState.Discovering -> stringResource(R.string.control_connection_discovering)
+                                BleGattState.Ready -> stringResource(R.string.control_connection_ready)
+                                BleGattState.Error -> stringResource(R.string.control_connection_error)
+                            },
+                            color = if (gattState == BleGattState.Ready) {
+                                Color(0xFF2E7D32)
+                            } else {
+                                Color(0xFF0D47A1)
+                            },
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -401,40 +466,9 @@ fun ValuesScreen(
                         color = if (gattState == BleGattState.Ready) {
                             Color(0xFF2E7D32)
                         } else {
-                            Color(0xFF0D47A1)
+                            Color.Black
                         },
                         fontWeight = FontWeight.SemiBold,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = commandInput,
-                            onValueChange = { commandInput = it },
-                            label = { Text(stringResource(R.string.control_command_label)) },
-                            placeholder = { Text(stringResource(R.string.control_command_hint)) },
-                            enabled = gattState == BleGattState.Ready &&
-                                sendState.status != ControlSendStatus.Sending,
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = valueInput,
-                            onValueChange = { valueInput = it },
-                            label = { Text(stringResource(R.string.control_value_label)) },
-                            placeholder = { Text(stringResource(R.string.control_value_hint)) },
-                            enabled = gattState == BleGattState.Ready &&
-                                sendState.status != ControlSendStatus.Sending,
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Text(
-                        text = framePreview?.let {
-                            stringResource(R.string.control_frame_preview, it)
-                        } ?: stringResource(R.string.control_frame_not_ready),
-                        color = if (framePreview != null) Color.DarkGray else Color(0xFFC62828),
                     )
 
                     val sendFrameAction: (String, String) -> Unit = { cmd, valStr ->
@@ -479,17 +513,6 @@ fun ValuesScreen(
                                 com.example.prototipoeva3.bluetooth.ControlSendValidation.Allowed -> sendState
                             }
                         }
-                    }
-
-                    Button(
-                        onClick = {
-                            sendFrameAction(commandInput, valueInput)
-                        },
-                        enabled = gattState == BleGattState.Ready &&
-                            sendState.status != ControlSendStatus.Sending,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(stringResource(R.string.control_send_action))
                     }
 
                     Text(

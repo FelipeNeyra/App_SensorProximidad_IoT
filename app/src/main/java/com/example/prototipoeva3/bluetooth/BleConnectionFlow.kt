@@ -2,11 +2,16 @@ package com.example.prototipoeva3.bluetooth
 
 import java.util.UUID
 
-private const val DEFAULT_SCAN_DURATION_MILLIS = 60_000L
+private const val DEFAULT_SCAN_DURATION_MILLIS = 10_000L
+
+const val DEFAULT_RETRYING_SCAN_DURATION_MILLIS = 5_000L
 
 const val ARDUINO_SERVICE_UUID = "19b10000-e8f2-537e-4f6c-d104768a1214"
 const val ARDUINO_COMMAND_CHARACTERISTIC_UUID = "19b10001-e8f2-537e-4f6c-d104768a1214"
 const val ARDUINO_NOTIFY_CHARACTERISTIC_UUID = "19b10002-e8f2-537e-4f6c-d104768a1214"
+const val MAX_AUTOMATIC_SCAN_ATTEMPTS = 3
+
+const val ARDUINO_NAME_SYSTEM = "ALARMA_DISTANCIA"
 
 /** Datos independientes de Android para un periférico BLE encontrado. */
 data class FoundBleDevice(
@@ -14,6 +19,7 @@ data class FoundBleDevice(
     val name: String?,
 )
 
+// Estados de condición previos a realizar un Escaneo
 sealed interface BleScanValidation {
     data object Ready : BleScanValidation
     data object InvalidUuid : BleScanValidation
@@ -21,6 +27,7 @@ sealed interface BleScanValidation {
     data object BluetoothUnavailable : BleScanValidation
 }
 
+// Estados de búsqueda de dispositivo (Arduino)
 enum class BleScanStatus {
     Idle,
     Scanning,
@@ -34,6 +41,7 @@ enum class BleScanStatus {
     Error,
 }
 
+// Mensajes de Estados resultantes de búsqueda de dispositivo (Arduino)
 enum class BleMessageKey {
     Idle,
     Searching,
@@ -125,6 +133,7 @@ fun reduceScanState(
     BleScanEvent.SearchError -> state.copy(status = BleScanStatus.Error)
 }
 
+/** Envía mensajes de representación para cada estado de Escaneo. */
 fun visibleConnectionMessage(state: BleScanState): BleMessageKey = when (state.status) {
     BleScanStatus.Idle -> BleMessageKey.Idle
     BleScanStatus.Scanning -> BleMessageKey.Searching
@@ -137,3 +146,19 @@ fun visibleConnectionMessage(state: BleScanState): BleMessageKey = when (state.s
     BleScanStatus.InvalidUuid -> BleMessageKey.InvalidUuid
     BleScanStatus.Error -> BleMessageKey.Error
 }
+
+/** Decide whether the automatic Arduino search may start another attempt. */
+fun shouldStartAutomaticScan(
+    gattState: BleGattState,
+    scanStatus: BleScanStatus,
+    attempts: Int,
+    arduinoFound: Boolean,
+): Boolean {
+    if (gattState != BleGattState.Disconnected && gattState != BleGattState.Error) return false
+    if (attempts >= MAX_AUTOMATIC_SCAN_ATTEMPTS || scanStatus == BleScanStatus.Scanning) return false
+    return !arduinoFound
+}
+
+/** A lost or failed GATT connection starts a fresh automatic search cycle. */
+fun shouldResetAutomaticScanAttempts(gattState: BleGattState): Boolean =
+    gattState == BleGattState.Disconnected || gattState == BleGattState.Error

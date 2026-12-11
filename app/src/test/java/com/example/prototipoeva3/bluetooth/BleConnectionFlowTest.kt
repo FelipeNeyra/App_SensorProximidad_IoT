@@ -139,4 +139,60 @@ class BleConnectionFlowTest {
             reduceScanState(state, BleScanEvent.SearchError).status,
         )
     }
+
+    @Test
+    fun automaticScanRequiresDisconnectedGattAndUnusedAttempt() {
+        assertTrue(
+            shouldStartAutomaticScan(
+                gattState = BleGattState.Disconnected,
+                scanStatus = BleScanStatus.Idle,
+                attempts = 0,
+                arduinoFound = false,
+            ),
+        )
+        assertTrue(
+            !shouldStartAutomaticScan(
+                gattState = BleGattState.Connecting,
+                scanStatus = BleScanStatus.Idle,
+                attempts = 0,
+                arduinoFound = false,
+            ),
+        )
+        assertTrue(
+            !shouldStartAutomaticScan(
+                gattState = BleGattState.Disconnected,
+                scanStatus = BleScanStatus.Scanning,
+                attempts = 1,
+                arduinoFound = false,
+            ),
+        )
+        assertTrue(
+            !shouldStartAutomaticScan(
+                gattState = BleGattState.Disconnected,
+                scanStatus = BleScanStatus.Expired,
+                attempts = MAX_AUTOMATIC_SCAN_ATTEMPTS,
+                arduinoFound = false,
+            ),
+        )
+    }
+
+    @Test
+    fun automaticScanStopsWhenArduinoWasFound() {
+        assertTrue(
+            !shouldStartAutomaticScan(
+                gattState = BleGattState.Disconnected,
+                scanStatus = BleScanStatus.DeviceFound,
+                attempts = 1,
+                arduinoFound = true,
+            ),
+        )
+    }
+
+    @Test
+    fun disconnectedAndErrorStatesResetAutomaticSearchCycle() {
+        assertTrue(shouldResetAutomaticScanAttempts(BleGattState.Disconnected))
+        assertTrue(shouldResetAutomaticScanAttempts(BleGattState.Error))
+        assertTrue(!shouldResetAutomaticScanAttempts(BleGattState.Connecting))
+        assertTrue(!shouldResetAutomaticScanAttempts(BleGattState.Ready))
+    }
 }

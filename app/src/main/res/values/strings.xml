@@ -88,10 +88,10 @@
     <string name="control_operation_blink">hacer parpadear los LEDs</string>
     <string name="control_operation_buzzer">emitir un pitido</string>
     <string name="control_presets_title">Accesos rápidos (Enviar trama):</string>
-    <string name="control_preset_power_on">⚡ Encender (10 01)</string>
-    <string name="control_preset_power_off">🛑 Apagar (10 02)</string>
-    <string name="control_preset_blink">💡 Leds (11 01)</string>
-    <string name="control_preset_buzzer">🔔 Buzzer (11 02)</string>
+    <string name="control_preset_power_on">⚡ Encender</string>
+    <string name="control_preset_power_off">🛑 Apagar</string>
+    <string name="control_preset_blink">💡 Leds</string>
+    <string name="control_preset_buzzer">🔔 Buzzer</string>
 
     <!-- Firestore & Parking Simulation -->
     <string name="auto_save_label">Guardar automáticamente en Firestore</string>

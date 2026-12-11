@@ -37,6 +37,7 @@ class AndroidBleScanner(context: Context) : BleScanner {
     private var scanCallback: ScanCallback? = null
     private var timeoutRunnable: Runnable? = null
 
+    /** Comprobación de Listado de permisos. */
     override fun isBleSupported(): Boolean =
         appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)
 
