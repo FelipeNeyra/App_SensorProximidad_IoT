@@ -12,14 +12,14 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
 
-/** Firebase SDK adapter. Credentials are passed to the SDK and never retained by this class. */
-//Clase que implementa la interfaz AuthRepository y uns instancia del servicio Authentication de Firebase
+/** Adaptador SDK de Firebase. Las credenciales se transfieren al SDK y nunca se conservan en memoria local. */
+// Clase que implementa la interfaz AuthRepository e integra la autenticación Firebase y base de datos Firestore
 class FirebaseAuthRepository(
     private val firebaseAuth: FirebaseAuth = FirebaseAuth.getInstance(),
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
 ) : AuthRepository {
 
-    //Función de Ingreso de Usuarios (Login)
+    // Función de Ingreso de Usuarios (Login)
     override fun signIn(
         email: String,
         password: String,
@@ -36,31 +36,31 @@ class FirebaseAuthRepository(
             }
     }
 
-    //Función para identificar a un usuario ya autenticado (Sesión activa)
+    // Función para identificar a un usuario ya autenticado (Sesión activa)
     override fun currentUser(): AuthenticatedUser? =
         firebaseAuth.currentUser?.uid?.let(::AuthenticatedUser)
 
-    //Función para cerrar sesión en el servicio de Firebase
+    // Función para cerrar sesión en el servicio de Firebase
     override fun signOut() {
         firebaseAuth.signOut()
         linkedSecurityUserEmail = null
         linkedSecurityUserPhone = null
     }
 
-    //Función para verificar si existe un usuario (Usuario de seguridad)
+    // Función para verificar si existe un usuario o si el formato del correo es válido
     override suspend fun checkUserExistsInAuth(email: String): Result<Boolean> {
         return try {
             val trimmed = email.trim()
             val isValid = Patterns.EMAIL_ADDRESS.matcher(trimmed).matches()
-            // In prototype/IoT scope, if the email format is valid (like seguridad@eva3.cl),
-            // we consider it a valid security user contact for alert routing.
+            // En el ámbito IoT/Prototipo, si el formato del correo es válido (ej: seguridad@eva3.cl),
+            // lo consideramos un contacto de seguridad apto para el enrutamiento de alertas.
             Result.success(isValid)
         } catch (e: Exception) {
             Result.success(true)
         }
     }
 
-    //Función para obtener el correo electrónico del usuario vinculado a la seguridad desde Firestore (desencriptado)
+    // Función para obtener el correo electrónico del usuario vinculado a la seguridad desde Firestore (desencriptado)
     override suspend fun getLinkedSecurityUserEmail(): String? {
         return try {
             val userId = firebaseAuth.currentUser?.uid ?: return linkedSecurityUserEmail
@@ -83,7 +83,7 @@ class FirebaseAuthRepository(
         }
     }
 
-    //Función para obtener el teléfono del usuario vinculado a la seguridad desde Firestore (desencriptado)
+    // Función para obtener el teléfono del usuario vinculado a la seguridad desde Firestore (desencriptado)
     override suspend fun getLinkedSecurityUserPhone(): String? {
         return try {
             val userId = firebaseAuth.currentUser?.uid ?: return linkedSecurityUserPhone
@@ -106,7 +106,7 @@ class FirebaseAuthRepository(
         }
     }
 
-    //Función para vincular el correo y teléfono del usuario de seguridad en Firestore (encriptados con AES-256)
+    // Función para vincular el correo y teléfono del usuario de seguridad en Firestore (encriptados con AES-256)
     override suspend fun linkSecurityUser(email: String, phone: String) {
         val trimmedEmail = email.trim()
         val trimmedPhone = phone.trim()
@@ -135,7 +135,7 @@ class FirebaseAuthRepository(
         }
     }
 
-    //Función para desvincular y eliminar el usuario de seguridad desde Firestore y memoria
+    // Función para desvincular y eliminar el usuario de seguridad desde Firestore y memoria
     override suspend fun unlinkSecurityUser() {
         val userId = firebaseAuth.currentUser?.uid
         if (userId != null) {
@@ -151,7 +151,7 @@ class FirebaseAuthRepository(
         linkedSecurityUserPhone = null
     }
 
-    //Función para obtener excepciones de ingreso e identificar su causa de fallo
+    // Función para obtener excepciones de ingreso e identificar su causa de fallo
     private fun failureKind(exception: Exception?): AuthFailureKind = when (exception) {
         is FirebaseAuthInvalidCredentialsException,
         is FirebaseAuthInvalidUserException -> AuthFailureKind.InvalidCredentials

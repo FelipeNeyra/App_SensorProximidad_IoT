@@ -147,7 +147,7 @@ fun visibleConnectionMessage(state: BleScanState): BleMessageKey = when (state.s
     BleScanStatus.Error -> BleMessageKey.Error
 }
 
-/** Decide whether the automatic Arduino search may start another attempt. */
+/** Determina si la búsqueda automática del Arduino puede iniciar otro intento. */
 fun shouldStartAutomaticScan(
     gattState: BleGattState,
     scanStatus: BleScanStatus,
@@ -159,6 +159,6 @@ fun shouldStartAutomaticScan(
     return !arduinoFound
 }
 
-/** A lost or failed GATT connection starts a fresh automatic search cycle. */
+/** Una conexión GATT terminada o con fallo reinicia el ciclo de búsqueda automática. */
 fun shouldResetAutomaticScanAttempts(gattState: BleGattState): Boolean =
     gattState == BleGattState.Disconnected || gattState == BleGattState.Error

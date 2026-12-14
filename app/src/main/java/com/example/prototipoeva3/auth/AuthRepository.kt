@@ -1,9 +1,9 @@
 package com.example.prototipoeva3.auth
 
-/** Minimal identity information needed to restore a previously authenticated session. */
+/** Información mínima de identidad requerida para restaurar una sesión previamente autenticada. */
 data class AuthenticatedUser(val uid: String)
 
-/** Provider-independent boundary between the application flow and Firebase Authentication. */
+/** Interfaz agnóstica del proveedor entre el flujo de la aplicación y Firebase Authentication. */
 interface AuthRepository {
     fun signIn(email: String, password: String, onResult: (AuthenticationResult) -> Unit)
 

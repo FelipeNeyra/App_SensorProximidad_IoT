@@ -5,7 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 
-/** Android adapter for observing network state; it does not probe Firebase availability. */
+/** Adaptador de Android para observar el estado de red de la aplicación. */
 class ConnectivityMonitor(context: Context) {
     private val connectivityManager =
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
