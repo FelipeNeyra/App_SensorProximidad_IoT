@@ -153,9 +153,12 @@ fun shouldStartAutomaticScan(
     scanStatus: BleScanStatus,
     attempts: Int,
     arduinoFound: Boolean,
+    knownDeviceAvailable: Boolean = false,
+    reconnectAttempts: Int = 0,
 ): Boolean {
     if (gattState != BleGattState.Disconnected && gattState != BleGattState.Error) return false
     if (attempts >= MAX_AUTOMATIC_SCAN_ATTEMPTS || scanStatus == BleScanStatus.Scanning) return false
+    if (knownDeviceAvailable && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) return false
     return !arduinoFound
 }
 

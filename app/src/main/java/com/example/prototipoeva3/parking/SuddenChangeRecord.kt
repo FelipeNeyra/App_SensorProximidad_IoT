@@ -32,7 +32,8 @@ data class SuddenChangeRecord(
     }
 }
 
-fun generateSuddenChangeDocumentId(userId: String, timestampMs: Long): String {
+fun generateSuddenChangeDocumentId(userId: String, timestampMs: Long, stableId: String? = null): String {
+    if (!stableId.isNullOrBlank()) return stableId
     val cleanUserId = userId.ifBlank { "anonimo" }
         .replace(Regex("[^a-zA-Z0-9_]"), "_")
     return "cambio_brusco_${cleanUserId}_$timestampMs"

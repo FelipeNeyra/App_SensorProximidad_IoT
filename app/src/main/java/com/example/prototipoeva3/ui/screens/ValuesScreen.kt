@@ -53,6 +53,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.prototipoeva3.R
+import com.example.prototipoeva3.auth.ConnectivityState
 import com.example.prototipoeva3.bluetooth.ARDUINO_SERVICE_UUID
 import com.example.prototipoeva3.bluetooth.DEFAULT_RETRYING_SCAN_DURATION_MILLIS
 import com.example.prototipoeva3.bluetooth.BleGattState
@@ -80,8 +81,21 @@ import com.example.prototipoeva3.bluetooth.ARDUINO_NAME_SYSTEM
 import com.example.prototipoeva3.bluetooth.MAX_AUTOMATIC_SCAN_ATTEMPTS
 import com.example.prototipoeva3.bluetooth.shouldResetAutomaticScanAttempts
 import com.example.prototipoeva3.bluetooth.shouldStartAutomaticScan
+import com.example.prototipoeva3.bluetooth.MAX_RECONNECT_ATTEMPTS
+import com.example.prototipoeva3.bluetooth.nextReconnectDelay
+import com.example.prototipoeva3.bluetooth.reduceReconnectState
+import com.example.prototipoeva3.bluetooth.shouldRetryConnection
+import com.example.prototipoeva3.bluetooth.ReconnectState
+import com.example.prototipoeva3.bluetooth.ReconnectStatus
 import com.example.prototipoeva3.parking.FirebaseParkingRepository
 import com.example.prototipoeva3.parking.ParkingRepository
+import com.example.prototipoeva3.storage.PendingDataStore
+import com.example.prototipoeva3.storage.PendingSyncCoordinator
+import com.example.prototipoeva3.storage.EncryptedArduinoIdentityStore
+import com.example.prototipoeva3.storage.DistanceSample
+import com.example.prototipoeva3.storage.PendingRecord
+import com.example.prototipoeva3.storage.createStableRecordId
+import com.example.prototipoeva3.storage.detectSuddenChange
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -92,10 +106,13 @@ fun ValuesScreen(
     bleIoT: BleIoT,
     modifier: Modifier = Modifier,
     parkingRepository: ParkingRepository = remember { FirebaseParkingRepository() },
+    pendingDataStore: PendingDataStore,
+    pendingSyncCoordinator: PendingSyncCoordinator,
+    encryptedArduinoIdentityStore: EncryptedArduinoIdentityStore,
+    connectivityState: ConnectivityState,
 ) {
     var distance by remember { mutableFloatStateOf(50f) } // 0 to 100 cm
     var isTracking by remember { mutableStateOf(false) }
-    var autoSaveEnabled by remember { mutableStateOf(true) }
     var selectedSensorLocation by remember { mutableStateOf("Frontal") }
     var parkingNote by remember { mutableStateOf("") }
     var saveStatusMessage by remember { mutableStateOf<String?>(null) }
@@ -105,6 +122,10 @@ fun ValuesScreen(
     var selectedDevice by remember { mutableStateOf<com.example.prototipoeva3.bluetooth.FoundBleDevice?>(null) }
     var gattState by remember { mutableStateOf(BleGattState.Disconnected) }
     var scanAttempt by rememberSaveable { mutableIntStateOf(0) }
+    var knownArduinoDevice by remember { mutableStateOf<com.example.prototipoeva3.bluetooth.FoundBleDevice?>(null) }
+    var reconnectAttempt by rememberSaveable { mutableIntStateOf(0) }
+    var reconnectState by remember { mutableStateOf(ReconnectState()) }
+    var pendingCount by remember { mutableIntStateOf(0) }
     var sendState by remember { mutableStateOf(ControlSendState()) }
     var commandInput by rememberSaveable { mutableStateOf("10") }
     var valueInput by rememberSaveable { mutableStateOf("01") }
@@ -114,10 +135,32 @@ fun ValuesScreen(
     var dragStartDistance by remember { mutableFloatStateOf(50f) }
     var dragStartTimeMs by remember { mutableLongStateOf(0L) }
     var suddenChangeTriggeredForCurrentDrag by remember { mutableStateOf(false) }
-    var lastAutoSaveTimeMs by remember { mutableLongStateOf(0L) }
+    var sensorSequence by rememberSaveable { mutableIntStateOf(0) }
 
     val coroutineScope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
+
+    LaunchedEffect(encryptedArduinoIdentityStore) {
+        encryptedArduinoIdentityStore.loadAddress()?.let { address ->
+            knownArduinoDevice = com.example.prototipoeva3.bluetooth.FoundBleDevice(
+                address = address,
+                name = ARDUINO_NAME_SYSTEM,
+            )
+        }
+    }
+
+    LaunchedEffect(pendingDataStore) {
+        pendingDataStore.records.collect { records -> pendingCount = records.count { !it.synchronized } }
+    }
+
+    LaunchedEffect(connectivityState, pendingSyncCoordinator) {
+        if (connectivityState == ConnectivityState.Connected) {
+            val result = pendingSyncCoordinator.synchronize()
+            if (result.synchronizedCount > 0) {
+                saveStatusMessage = "Sincronizados ${result.synchronizedCount} registros pendientes."
+            }
+        }
+    }
 
     val isRedActive = distance <= 10f
     val isYellowActive = distance > 10f && distance <= 50f
@@ -146,6 +189,8 @@ fun ValuesScreen(
 
     val defaultSavedSuccessPattern = stringResource(R.string.saved_firestore_success, "")
     val defaultSavedSuddenChangePattern = stringResource(R.string.saved_sudden_change_success, "")
+    val pendingStoredMessage = stringResource(R.string.pending_record_stored)
+    val pendingSyncErrorMessage = stringResource(R.string.pending_sync_error)
 
     val connectionState = when (gattState) {
         BleGattState.Ready -> ControlConnectionState.Ready
@@ -178,6 +223,24 @@ fun ValuesScreen(
         )
     }
 
+    val queuePendingRecord: (PendingRecord) -> Unit = { record ->
+        coroutineScope.launch {
+            val inserted = pendingDataStore.enqueue(record)
+            if (!inserted) return@launch
+
+            if (connectivityState == ConnectivityState.Connected) {
+                val result = pendingSyncCoordinator.synchronize()
+                saveStatusMessage = if (result.failedId == null) {
+                    defaultSavedSuccessPattern.format(record.id)
+                } else {
+                    pendingSyncErrorMessage
+                }
+            } else {
+                saveStatusMessage = pendingStoredMessage
+            }
+        }
+    }
+
     val handleDistanceUpdate: (Float) -> Unit = { rawTarget ->
         // Si la lectura supera 55 cm (espacio libre), fijar a 100 cm (Zona Segura) para evitar ruido de fondo
         val clampedTarget = if (rawTarget > 55f) 100f else rawTarget.coerceIn(0f, 100f)
@@ -189,6 +252,7 @@ fun ValuesScreen(
             (distance * 0.6f + rawDistance * 0.4f)
         }
         val now = System.currentTimeMillis()
+        val sequence = sensorSequence++
         if (!isTracking) {
             isTracking = true
             dragStartDistance = distance
@@ -200,29 +264,26 @@ fun ValuesScreen(
         val timeDelta = now - dragStartTimeMs
 
         // Check for sudden abrupt distance reduction (< 1 second and drop >= 20 cm)
-        if (!suddenChangeTriggeredForCurrentDrag && dropCm >= 20f && timeDelta in 1..1000L) {
+        val suddenChange = detectSuddenChange(
+            previous = DistanceSample(dragStartDistance.toInt(), dragStartTimeMs),
+            current = DistanceSample(newDistance.toInt(), now),
+        )
+        if (!suddenChangeTriggeredForCurrentDrag && suddenChange != null) {
             suddenChangeTriggeredForCurrentDrag = true
-            val startDist = dragStartDistance
-            val deltaMs = timeDelta
-            coroutineScope.launch {
-                isSaving = true
-                val result = parkingRepository.saveSuddenChangeRecord(
-                    initialDistanceCm = startDist,
-                    finalDistanceCm = newDistance,
-                    timeDeltaMs = deltaMs,
-                    ubicacionModo = selectedSensorLocation,
-                    nota = parkingNote,
-                )
-                isSaving = false
-                saveStatusMessage = result.fold(
-                    onSuccess = { record ->
-                        defaultSavedSuddenChangePattern.format(record.id)
-                    },
-                    onFailure = {
-                        "Error en Cambio_Brusco: ${it.localizedMessage}"
-                    },
-                )
-            }
+            queuePendingRecord(
+                PendingRecord(
+                    id = createStableRecordId("arduino", now, sequence * 2),
+                    recordType = "CAMBIO_BRUSCO",
+                    distanceCm = newDistance.toInt(),
+                    initialDistanceCm = suddenChange.initialDistanceCm,
+                    finalDistanceCm = suddenChange.finalDistanceCm,
+                    variationCm = suddenChange.variationCm,
+                    timeDeltaMs = suddenChange.timeDeltaMs,
+                    sensorLocation = selectedSensorLocation,
+                    note = parkingNote,
+                    capturedAtMs = now,
+                ),
+            )
         } else if (newDistance > distance) {
             dragStartDistance = newDistance
             dragStartTimeMs = now
@@ -232,36 +293,40 @@ fun ValuesScreen(
         val previousDistance = distance
         distance = newDistance
 
-        if (autoSaveEnabled && (Math.abs(previousDistance - newDistance) >= 2f || now - lastAutoSaveTimeMs >= 3000L)) {
-            lastAutoSaveTimeMs = now
-            coroutineScope.launch {
-                isSaving = true
-                val result = parkingRepository.saveParkingRecord(
-                    distanceCm = newDistance,
-                    ubicacionModo = selectedSensorLocation,
-                    nota = parkingNote,
-                )
-                isSaving = false
-                saveStatusMessage = result.fold(
-                    onSuccess = { record ->
-                        defaultSavedSuccessPattern.format(record.id)
-                    },
-                    onFailure = {
-                        "Error en Aparcamiento: ${it.localizedMessage}"
-                    },
-                )
-            }
-        }
+        // Cada notificación válida se persiste primero en la cola local. La sincronización
+        // posterior puede ocurrir de inmediato o cuando ConnectivityMonitor vuelva a Connected.
+        queuePendingRecord(
+            PendingRecord(
+                id = createStableRecordId("arduino", now, sequence * 2 + 1),
+                recordType = "APARCAMIENTO",
+                distanceCm = newDistance.toInt(),
+                sensorLocation = selectedSensorLocation,
+                note = parkingNote,
+                capturedAtMs = now,
+            ),
+        )
     }
 
     val bleListener = remember(bleIoT) {
         object : BleIoTListener {
             override fun onStateChanged(state: BleGattState) {
                 gattState = state
+                reconnectState = reduceReconnectState(reconnectState, state)
+                if (state == BleGattState.Ready) {
+                    knownArduinoDevice = selectedDevice
+                    reconnectAttempt = 0
+                    selectedDevice?.let { device ->
+                        coroutineScope.launch {
+                            encryptedArduinoIdentityStore.saveAddress(device.address)
+                        }
+                    }
+                }
                 if (shouldResetAutomaticScanAttempts(state)) {
-                    scanAttempt = 0
-                    selectedDevice = null
-                    bleScanState = BleScanState()
+                    if (knownArduinoDevice == null) {
+                        scanAttempt = 0
+                        selectedDevice = null
+                        bleScanState = BleScanState()
+                    }
                 } else {
                     bleScanner.stopScan()
                 }
@@ -310,12 +375,38 @@ fun ValuesScreen(
         device.name.equals(ARDUINO_NAME_SYSTEM, ignoreCase = true)
     }
 
+    LaunchedEffect(gattState, knownArduinoDevice?.address, reconnectAttempt) {
+        val device = knownArduinoDevice ?: return@LaunchedEffect
+        if (!shouldRetryConnection(gattState, reconnectAttempt, hasKnownDevice = true)) {
+            return@LaunchedEffect
+        }
+
+        val nextAttempt = reconnectAttempt + 1
+        reconnectState = reconnectState.copy(
+            status = ReconnectStatus.Waiting,
+            attempt = nextAttempt,
+            reason = "Conexión BLE perdida",
+        )
+        delay(nextReconnectDelay(nextAttempt))
+        if (gattState != BleGattState.Disconnected && gattState != BleGattState.Error) {
+            return@LaunchedEffect
+        }
+        reconnectAttempt = nextAttempt
+        reconnectState = reconnectState.copy(status = ReconnectStatus.Connecting)
+        selectedDevice = device
+        if (!bleIoT.connect(device.address, bleListener)) {
+            gattState = BleGattState.Error
+        }
+    }
+
     LaunchedEffect(gattState, bleScanState.status, scanAttempt, serviceUuid, arduinoDevice?.address) {
         if (!shouldStartAutomaticScan(
                 gattState = gattState,
                 scanStatus = bleScanState.status,
                 attempts = scanAttempt,
                 arduinoFound = arduinoDevice != null,
+                knownDeviceAvailable = knownArduinoDevice != null,
+                reconnectAttempts = reconnectAttempt,
             )
         ) {
             return@LaunchedEffect
@@ -330,6 +421,8 @@ fun ValuesScreen(
                 scanStatus = bleScanState.status,
                 attempts = scanAttempt,
                 arduinoFound = arduinoDevice != null,
+                knownDeviceAvailable = knownArduinoDevice != null,
+                reconnectAttempts = reconnectAttempt,
             )
         ) {
             return@LaunchedEffect
@@ -384,6 +477,16 @@ fun ValuesScreen(
         BleMessageKey.BluetoothUnavailable -> stringResource(R.string.ble_unavailable_status)
         BleMessageKey.InvalidUuid -> stringResource(R.string.ble_invalid_uuid_status)
         BleMessageKey.Error -> stringResource(R.string.ble_error_status)
+    }
+    val reconnectMessage = when (reconnectState.status) {
+        ReconnectStatus.Waiting,
+        ReconnectStatus.Connecting -> stringResource(
+            R.string.ble_reconnecting_status,
+            reconnectState.attempt,
+            MAX_RECONNECT_ATTEMPTS,
+            reconnectState.reason ?: "conexión perdida",
+        )
+        else -> null
     }
 
     DisposableEffect(bleScanner, bleIoT) {
@@ -684,6 +787,20 @@ fun ValuesScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
+                    if (reconnectMessage != null) {
+                        Text(
+                            text = reconnectMessage,
+                            color = Color(0xFF0D47A1),
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    if (pendingCount > 0) {
+                        Text(
+                            text = stringResource(R.string.pending_records_status, pendingCount),
+                            color = Color(0xFF8A4B00),
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                     bleScanState.devices.forEach { device ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -721,6 +838,9 @@ fun ValuesScreen(
                     if (gattState != BleGattState.Disconnected) {
                         Button(
                             onClick = {
+                                knownArduinoDevice = null
+                                reconnectAttempt = MAX_RECONNECT_ATTEMPTS
+                                reconnectState = ReconnectState()
                                 bleIoT.close()
                                 gattState = BleGattState.Disconnected
                                 sendState = reduceSendState(

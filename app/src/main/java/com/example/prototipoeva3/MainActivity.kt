@@ -42,6 +42,7 @@ import com.example.prototipoeva3.auth.messageForAuthState
 import com.example.prototipoeva3.auth.validateCredentials
 import com.example.prototipoeva3.bluetooth.AndroidBleScanner
 import com.example.prototipoeva3.bluetooth.AndroidBleIoT
+import com.example.prototipoeva3.parking.FirebaseParkingRepository
 import com.example.prototipoeva3.permissions.PermissionState
 import com.example.prototipoeva3.permissions.nextPermissionState
 import com.example.prototipoeva3.permissions.permissionsToRequest
@@ -51,6 +52,10 @@ import com.example.prototipoeva3.ui.screens.PermissionBlockedScreen
 import com.example.prototipoeva3.ui.screens.SecurityMonitorScreen
 import com.example.prototipoeva3.ui.screens.ValuesScreen
 import com.example.prototipoeva3.ui.theme.PrototipoEVA3Theme
+import com.example.prototipoeva3.storage.PendingDataStore
+import com.example.prototipoeva3.storage.PendingSyncCoordinator
+import com.example.prototipoeva3.storage.EncryptedArduinoIdentityStore
+import com.example.prototipoeva3.security.KeystoreKeyProvider
 import kotlinx.coroutines.launch
 
 private const val PHASE_READY = 0
@@ -74,6 +79,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        KeystoreKeyProvider.initialize(this)
 
         authRepository = FirebaseAuthRepository()
         sessionLifecycle = SessionLifecycle(
@@ -96,6 +102,14 @@ class MainActivity : ComponentActivity() {
                 val connectivityMonitor = remember { ConnectivityMonitor(this) }
                 val bleScanner = remember { AndroidBleScanner(this) }
                 val bleIoT = remember { AndroidBleIoT(this) }
+                val parkingRepository = remember { FirebaseParkingRepository() }
+                val pendingDataStore = remember { PendingDataStore(this) }
+                val encryptedArduinoIdentityStore = remember(pendingDataStore) {
+                    EncryptedArduinoIdentityStore(pendingDataStore)
+                }
+                val pendingSyncCoordinator = remember(pendingDataStore, parkingRepository) {
+                    PendingSyncCoordinator(pendingDataStore, parkingRepository)
+                }
                 var connectivityState by remember {
                     mutableStateOf(connectivityMonitor.currentState())
                 }
@@ -423,6 +437,11 @@ class MainActivity : ComponentActivity() {
                                     onBack = { currentScreenName = AppScreen.CONFIGURATION.name },
                                     bleScanner = bleScanner,
                                     bleIoT = bleIoT,
+                                    parkingRepository = parkingRepository,
+                                    pendingDataStore = pendingDataStore,
+                                    pendingSyncCoordinator = pendingSyncCoordinator,
+                                    encryptedArduinoIdentityStore = encryptedArduinoIdentityStore,
+                                    connectivityState = connectivityState,
                                     modifier = Modifier.fillMaxSize().padding(innerPadding),
                                 )
                             }

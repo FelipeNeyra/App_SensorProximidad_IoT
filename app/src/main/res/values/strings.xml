@@ -62,6 +62,10 @@
     <string name="control_connection_discovering">Descubriendo servicios del Arduino...</string>
     <string name="control_connection_ready">Arduino conectado y listo para recibir tramas.</string>
     <string name="control_connection_error">No fue posible preparar la conexión con Arduino.</string>
+    <string name="ble_reconnecting_status">Reconectando con Arduino: intento %1$d de %2$d. Motivo: %3$s.</string>
+    <string name="pending_records_status">Registros pendientes de sincronización: %1$d</string>
+    <string name="pending_record_stored">Lectura guardada localmente; se sincronizará al recuperar la conexión.</string>
+    <string name="pending_sync_error">No se pudo sincronizar la lectura. Se conservará para reintentar.</string>
     <string name="control_select_device">Seleccionar Arduino</string>
     <string name="control_selected_device">Arduino seleccionado: %s</string>
     <string name="control_connect_action">Conectar</string>

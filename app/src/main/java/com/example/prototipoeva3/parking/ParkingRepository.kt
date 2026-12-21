@@ -6,6 +6,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import kotlinx.coroutines.tasks.await
+import com.example.prototipoeva3.storage.PendingRecord
 
 interface ParkingRepository {
     suspend fun saveParkingRecord(
@@ -27,6 +28,7 @@ interface ParkingRepository {
         referenceCollection: String,
         securityUserEmail: String,
         customMessage: String = DEFAULT_ALERT_MESSAGE,
+        documentId: String? = null,
     ): Result<AlertRecord>
 
     suspend fun getRecentAlerts(): Result<List<AlertRecord>>
@@ -34,6 +36,8 @@ interface ParkingRepository {
     suspend fun getRecentParkingRecords(): Result<List<ParkingRecord>>
 
     suspend fun saveSecurityLink(securityEmail: String, securityPhone: String): Result<Unit>
+
+    suspend fun savePendingRecord(record: PendingRecord): Result<Unit>
 }
 
 class FirebaseParkingRepository(
@@ -142,16 +146,17 @@ class FirebaseParkingRepository(
         referenceCollection: String,
         securityUserEmail: String,
         customMessage: String,
+        documentId: String?,
     ): Result<AlertRecord> {
         return try {
             val user = auth.currentUser
             val userId = user?.uid ?: "anonimo"
             val currentTimestamp = Timestamp.now()
             val timestampMs = currentTimestamp.toDate().time
-            val documentId = generateAlertDocumentId(userId, timestampMs)
+            val alertDocumentId = generateAlertDocumentId(userId, timestampMs, documentId)
 
             val alert = AlertRecord(
-                id = documentId,
+                id = alertDocumentId,
                 userId = userId,
                 securityUserEmail = securityUserEmail,
                 referenceDocumentId = referenceDocumentId,
@@ -162,11 +167,83 @@ class FirebaseParkingRepository(
             )
 
             firestore.collection("Alerta")
-                .document(documentId)
+                .document(alertDocumentId)
                 .set(alert.toMap())
                 .await()
 
             Result.success(alert)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun savePendingRecord(record: PendingRecord): Result<Unit> {
+        return try {
+            val user = auth.currentUser
+            val userId = user?.uid ?: "anonimo"
+            val userEmail = user?.email ?: "no_email"
+            val timestamp = Timestamp(java.util.Date(record.capturedAtMs))
+            val state = categorizeDistanceState(record.distanceCm.toFloat())
+
+            if (record.recordType == "CAMBIO_BRUSCO" &&
+                record.initialDistanceCm != null &&
+                record.finalDistanceCm != null &&
+                record.variationCm != null &&
+                record.timeDeltaMs != null
+            ) {
+                val suddenRecord = SuddenChangeRecord(
+                    id = generateSuddenChangeDocumentId(userId, record.capturedAtMs, record.id),
+                    userId = userId,
+                    userEmail = userEmail,
+                    distanciaInicial = record.initialDistanceCm,
+                    distanciaFinal = record.finalDistanceCm,
+                    variacionDistancia = record.variationCm,
+                    tiempoMs = record.timeDeltaMs,
+                    estado = state,
+                    ubicacionModo = record.sensorLocation,
+                    nota = record.note.trim(),
+                    timestamp = timestamp,
+                )
+                firestore.collection("Cambio_Brusco")
+                    .document(suddenRecord.id)
+                    .set(suddenRecord.toMap())
+                    .await()
+                val alertResult = saveAlertRecord(
+                    referenceDocumentId = suddenRecord.id,
+                    referenceCollection = "Cambio_Brusco",
+                    securityUserEmail = FirebaseAuthRepository.linkedSecurityUserEmail ?: "no_vinculado",
+                    customMessage = "¡CAMBIO BRUSCO DETECTADO! Variación de ${record.variationCm} cm en ${record.timeDeltaMs} ms.",
+                    documentId = "${record.id}_alerta",
+                )
+                alertResult.map { Unit }.getOrThrow()
+            } else {
+                val parkingRecord = ParkingRecord(
+                    id = generateParkingDocumentId(userId, record.capturedAtMs, record.id),
+                    userId = userId,
+                    userEmail = userEmail,
+                    distancia = record.distanceCm,
+                    estado = state,
+                    ubicacionModo = record.sensorLocation,
+                    nota = record.note.trim(),
+                    timestamp = timestamp,
+                )
+                firestore.collection("Aparcamiento")
+                    .document(parkingRecord.id)
+                    .set(parkingRecord.toMap())
+                    .await()
+
+                if (state == "ADVERTENCIA" || state == "PELIGRO") {
+                    val alertResult = saveAlertRecord(
+                        referenceDocumentId = parkingRecord.id,
+                        referenceCollection = "Aparcamiento",
+                        securityUserEmail = FirebaseAuthRepository.linkedSecurityUserEmail ?: "no_vinculado",
+                        customMessage = "Alerta de proximidad [$state]: Distancia ${record.distanceCm} cm en modo ${record.sensorLocation}",
+                        documentId = "${record.id}_alerta",
+                    )
+                    alertResult.getOrThrow()
+                }
+            }
+            Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
         }

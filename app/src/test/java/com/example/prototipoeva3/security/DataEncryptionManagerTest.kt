@@ -40,4 +40,9 @@ class DataEncryptionManagerTest {
         val reEncrypted = DataEncryptionManager.encrypt(encrypted)
         assertEquals(encrypted, reEncrypted)
     }
+
+    @Test
+    fun doesNotExposeCiphertextFailureAsPlaintext() {
+        assertEquals("", DataEncryptionManager.decrypt("ENC:not-valid-ciphertext"))
+    }
 }

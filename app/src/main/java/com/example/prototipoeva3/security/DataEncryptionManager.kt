@@ -1,9 +1,7 @@
 package com.example.prototipoeva3.security
 
-import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
 
 /**
  * Servicio de encriptación simétrica AES-256 para datos sensibles del usuario (Normas ISO 27001 / ISO 27400).
@@ -15,15 +13,6 @@ object DataEncryptionManager {
     private const val GCM_TAG_LENGTH = 128
     const val ENCRYPTION_PREFIX = "ENC:"
 
-    // Clave Maestra AES-256 derivada con SHA-256 (32 bytes)
-    private const val MASTER_SEED = "EVA3_IoT_User_Security_MasterKey_ISO27001_v1.0"
-
-    private val secretKeySpec: SecretKeySpec by lazy {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val keyBytes = digest.digest(MASTER_SEED.toByteArray(Charsets.UTF_8))
-        SecretKeySpec(keyBytes, ALGORITHM)
-    }
-
     /**
      * Encripta una cadena de texto plano con AES-256-GCM y devuelve la representación Base64.
      */
@@ -32,7 +21,7 @@ object DataEncryptionManager {
 
         return try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, secretKeySpec)
+            cipher.init(Cipher.ENCRYPT_MODE, KeystoreKeyProvider.key())
             val iv = cipher.iv
             val cipherBytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
 
@@ -42,7 +31,7 @@ object DataEncryptionManager {
 
             ENCRYPTION_PREFIX + encodeBase64(combined)
         } catch (_: Exception) {
-            plainText
+            ""
         }
     }
 
@@ -66,12 +55,12 @@ object DataEncryptionManager {
 
             val cipher = Cipher.getInstance(TRANSFORMATION)
             val gcmSpec = GCMParameterSpec(GCM_TAG_LENGTH, iv)
-            cipher.init(Cipher.DECRYPT_MODE, secretKeySpec, gcmSpec)
+            cipher.init(Cipher.DECRYPT_MODE, KeystoreKeyProvider.key(), gcmSpec)
 
             val decryptedBytes = cipher.doFinal(cipherBytes)
             String(decryptedBytes, Charsets.UTF_8)
         } catch (_: Exception) {
-            encryptedText
+            ""
         }
     }
 

@@ -26,6 +26,18 @@ bool sistemaActivo = false;
 unsigned long ultimoTiempoMedicion = 0;
 
 // ==========================================
+// BUFFER TEMPORAL DE DISTANCIAS
+// ==========================================
+// Se conservan siempre las últimas cuatro mediciones, incluso sin teléfono conectado.
+const int CAPACIDAD_BUFFER_DISTANCIAS = 4;
+int bufferDistancias[CAPACIDAD_BUFFER_DISTANCIAS];
+int indiceEscrituraDistancia = 0;
+int indiceLecturaDistancia = 0;
+int cantidadDistanciasBuffer = 0;
+bool centralConectado = false;
+bool desconexionPendiente = false;
+
+// ==========================================
 // CONFIGURACIÓN DE SERVICIOS Y CARACTERÍSTICAS BLE
 // ==========================================
 BLEService controlService("19B10000-E8F2-537E-4F6C-D104768A1214");
@@ -115,66 +127,110 @@ int medirDistanciaFiltrada() {
 
 void loop() {
   BLEDevice central = BLE.central();
+  const bool conexionActual = central && central.connected();
 
-  if (central) {
-    while (central.connected()) {
-      
-      // 1. GESTIÓN DE COMANDOS DESDE LA APP
-      if (controlCharacteristic.written()) {
-        const int largo = controlCharacteristic.valueLength();
-        byte trama[4];
-
-        if (largo == 4) {
-          controlCharacteristic.readValue(trama, 4);
-          procesarTrama(trama, largo);
-        }
-      }
-
-      // 2. LÓGICA DE PROXIMIDAD (Si el sistema está encendido)
-      if (sistemaActivo) {
-        distancia = medirDistanciaFiltrada();
-
-        // Mostrar medición en Monitor Serie cada 500 ms
-        if (millis() - ultimoTiempoMedicion >= 500) {
-          ultimoTiempoMedicion = millis();
-          Serial.print("Sensor HC-SR04 (Filtrado) -> Distancia: ");
-          Serial.print(distancia);
-          Serial.println(" cm");
-        }
-
-        // Envía la medición actual como notificación BLE a la App
-        enviarDistancia();
-
-        // Estado de LEDs y Buzzer según distancia
-        if (distancia > umbralVerde) {
-          digitalWrite(ledVerde, HIGH);
-          digitalWrite(ledAmarillo, LOW);
-          digitalWrite(ledRojo, LOW);
-          noTone(buzzerSignal);
-          digitalWrite(buzzerSignal, LOW);
-        } else if (distancia > umbralAmarillo && distancia <= umbralVerde) {
-          digitalWrite(ledVerde, LOW);
-          digitalWrite(ledAmarillo, HIGH);
-          digitalWrite(ledRojo, LOW);
-          tone(buzzerSignal, 2000, 150);
-          digitalWrite(buzzerSignal, HIGH);
-          delay(100);
-          digitalWrite(buzzerSignal, LOW);
-        } else {
-          digitalWrite(ledVerde, LOW);
-          digitalWrite(ledAmarillo, LOW);
-          digitalWrite(ledRojo, HIGH);
-          tone(buzzerSignal, 3000);
-          digitalWrite(buzzerSignal, HIGH);
-        }
-      }
-
-      delay(120);
+  // Detecta una nueva conexión y entrega el buffer pendiente en orden FIFO.
+  if (conexionActual && !centralConectado) {
+    centralConectado = true;
+    Serial.println("Conexión con la app restablecida.");
+    if (desconexionPendiente) {
+      enviarDistanciasPendientes();
+      desconexionPendiente = false;
     }
+  }
 
+  // Detecta la pérdida de un enlace previamente establecido sin borrar mediciones.
+  if (!conexionActual && centralConectado) {
+    centralConectado = false;
+    desconexionPendiente = true;
     sistemaActivo = false;
     apagarTodo();
-    Serial.println("Desconectado de la app.");
+    Serial.println("Desconexión repentina detectada; datos conservados.");
+  }
+
+  // Gestiona comandos únicamente cuando existe un central conectado.
+  if (conexionActual && controlCharacteristic.written()) {
+    const int largo = controlCharacteristic.valueLength();
+    byte trama[4];
+
+    if (largo == 4) {
+      controlCharacteristic.readValue(trama, 4);
+      procesarTrama(trama, largo);
+    } else {
+      Serial.println("Trama RECHAZADA: largo incorrecto.");
+    }
+  }
+
+  // La medición y el almacenamiento continúan aunque no haya conexión BLE.
+  distancia = medirDistanciaFiltrada();
+  guardarDistancia(distancia);
+
+  if (millis() - ultimoTiempoMedicion >= 500) {
+    ultimoTiempoMedicion = millis();
+    Serial.print("Sensor HC-SR04 (Filtrado) -> Distancia: ");
+    Serial.print(distancia);
+    Serial.println(" cm");
+  }
+
+  if (conexionActual) {
+    enviarDistancia();
+  }
+
+  if (sistemaActivo) {
+    actualizarActuadores();
+  }
+
+  delay(120);
+}
+
+void guardarDistancia(int valor) {
+  bufferDistancias[indiceEscrituraDistancia] = valor;
+  indiceEscrituraDistancia = (indiceEscrituraDistancia + 1) % CAPACIDAD_BUFFER_DISTANCIAS;
+
+  if (cantidadDistanciasBuffer < CAPACIDAD_BUFFER_DISTANCIAS) {
+    cantidadDistanciasBuffer++;
+  } else {
+    // Buffer lleno: se descarta únicamente el dato más antiguo.
+    indiceLecturaDistancia = (indiceLecturaDistancia + 1) % CAPACIDAD_BUFFER_DISTANCIAS;
+  }
+}
+
+void enviarDistanciasPendientes() {
+  Serial.print("Enviando ");
+  Serial.print(cantidadDistanciasBuffer);
+  Serial.println(" mediciones pendientes.");
+
+  for (int i = 0; i < cantidadDistanciasBuffer; i++) {
+    const int indice = (indiceLecturaDistancia + i) % CAPACIDAD_BUFFER_DISTANCIAS;
+    enviarDistanciaValor(bufferDistancias[indice]);
+    delay(20);
+  }
+
+  indiceLecturaDistancia = indiceEscrituraDistancia;
+  cantidadDistanciasBuffer = 0;
+}
+
+void actualizarActuadores() {
+  if (distancia > umbralVerde) {
+    digitalWrite(ledVerde, HIGH);
+    digitalWrite(ledAmarillo, LOW);
+    digitalWrite(ledRojo, LOW);
+    noTone(buzzerSignal);
+    digitalWrite(buzzerSignal, LOW);
+  } else if (distancia > umbralAmarillo && distancia <= umbralVerde) {
+    digitalWrite(ledVerde, LOW);
+    digitalWrite(ledAmarillo, HIGH);
+    digitalWrite(ledRojo, LOW);
+    tone(buzzerSignal, 2000, 150);
+    digitalWrite(buzzerSignal, HIGH);
+    delay(100);
+    digitalWrite(buzzerSignal, LOW);
+  } else {
+    digitalWrite(ledVerde, LOW);
+    digitalWrite(ledAmarillo, LOW);
+    digitalWrite(ledRojo, HIGH);
+    tone(buzzerSignal, 3000);
+    digitalWrite(buzzerSignal, HIGH);
   }
 }
 
@@ -182,7 +238,10 @@ bool comprobarTrama(const byte trama[], int largo) {
   if (largo != 4 || trama[0] != 0xA5) return false;
   const byte comando = trama[1];
   const byte valor = trama[2];
-  return (trama[3] == (comando ^ valor));
+  const bool comandoValido =
+    (comando == 0x10 && (valor == 0x01 || valor == 0x02)) ||
+    (comando == 0x11 && (valor == 0x01 || valor == 0x02));
+  return comandoValido && (trama[3] == (comando ^ valor));
 }
 
 void procesarTrama(const byte trama[], int largo) {
@@ -235,8 +294,12 @@ void emitirPitido() {
 }
 
 void enviarDistancia() {
+  enviarDistanciaValor(distancia);
+}
+
+void enviarDistanciaValor(int valor) {
   const byte tipoDistancia = 0x10;
-  const int distanciaEnviada = constrain(distancia, 0, 255);
+  const int distanciaEnviada = constrain(valor, 0, 255);
   const byte valorDistancia = (byte)distanciaEnviada;
   const byte firma = tipoDistancia ^ valorDistancia;
   byte trama[4] = { 0xA5, tipoDistancia, valorDistancia, firma };

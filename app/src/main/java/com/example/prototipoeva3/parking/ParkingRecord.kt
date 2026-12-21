@@ -26,7 +26,8 @@ data class ParkingRecord(
     }
 }
 
-fun generateParkingDocumentId(userId: String, timestampMs: Long): String {
+fun generateParkingDocumentId(userId: String, timestampMs: Long, stableId: String? = null): String {
+    if (!stableId.isNullOrBlank()) return stableId
     val cleanUserId = userId.ifBlank { "anonimo" }
         .replace(Regex("[^a-zA-Z0-9_]"), "_")
     return "aparcamiento_${cleanUserId}_$timestampMs"

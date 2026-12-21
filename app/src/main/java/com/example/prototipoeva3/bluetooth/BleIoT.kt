@@ -106,6 +106,10 @@ class AndroidBleIoT(context: Context) : BleIoT {
             publishError("No se puede enviar una trama vacía.")
             return false
         }
+        if (isWriting) {
+            publishError("Ya hay un envío en proceso.")
+            return false
+        }
         val writeType = if ((characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0 &&
             (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) == 0
         ) {
@@ -138,7 +142,6 @@ class AndroidBleIoT(context: Context) : BleIoT {
             isWriting = false
             listener?.onCharacteristicWrite(true, BluetoothGatt.GATT_SUCCESS)
         }
-        return acceptedByGatt
         return acceptedByGatt
     }
 

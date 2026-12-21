@@ -10,6 +10,20 @@ import org.junit.Test
 
 class ControlProtocolTest {
     @Test
+    fun acceptsOnlyValidFourByteDistanceFrames() {
+        val frame = byteArrayOf(
+            CONTROL_FRAME_HEADER.toByte(),
+            0x20,
+            42,
+            calculateChecksum(0x20, 42).toByte(),
+        )
+
+        assertEquals(42, parseIncomingSensorFrame(frame).getOrThrow())
+        assertTrue(parseIncomingSensorFrame(frame.copyOfRange(0, 3)).isFailure)
+        assertTrue(parseIncomingSensorFrame(frame.copyOf().also { it[3] = 0 }).isFailure)
+    }
+
+    @Test
     fun supportedCommandsAndValuesMatchProjectProtocol() {
         assertTrue(isSupportedCommand(CONTROL_COMMAND_POWER))
         assertTrue(isSupportedCommand(CONTROL_COMMAND_EFFECT))

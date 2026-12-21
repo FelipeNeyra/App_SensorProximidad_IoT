@@ -189,6 +189,30 @@ class BleConnectionFlowTest {
     }
 
     @Test
+    fun knownArduinoDelaysFallbackScanUntilReconnectAttemptsAreExhausted() {
+        assertTrue(
+            !shouldStartAutomaticScan(
+                gattState = BleGattState.Disconnected,
+                scanStatus = BleScanStatus.Idle,
+                attempts = 0,
+                arduinoFound = false,
+                knownDeviceAvailable = true,
+                reconnectAttempts = 1,
+            ),
+        )
+        assertTrue(
+            shouldStartAutomaticScan(
+                gattState = BleGattState.Disconnected,
+                scanStatus = BleScanStatus.Idle,
+                attempts = 0,
+                arduinoFound = false,
+                knownDeviceAvailable = true,
+                reconnectAttempts = MAX_RECONNECT_ATTEMPTS,
+            ),
+        )
+    }
+
+    @Test
     fun disconnectedAndErrorStatesResetAutomaticSearchCycle() {
         assertTrue(shouldResetAutomaticScanAttempts(BleGattState.Disconnected))
         assertTrue(shouldResetAutomaticScanAttempts(BleGattState.Error))
