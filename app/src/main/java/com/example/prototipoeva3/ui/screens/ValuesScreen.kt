@@ -71,6 +71,8 @@ import com.example.prototipoeva3.bluetooth.ControlSendState
 import com.example.prototipoeva3.bluetooth.ControlSendStatus
 import com.example.prototipoeva3.bluetooth.canStartBleScan
 import com.example.prototipoeva3.bluetooth.buildControlFrameFromHex
+import com.example.prototipoeva3.bluetooth.buildSecureControlFrame
+import com.example.prototipoeva3.bluetooth.parseHexByte
 import com.example.prototipoeva3.bluetooth.canSend
 import com.example.prototipoeva3.bluetooth.frameToHex
 import com.example.prototipoeva3.bluetooth.normalizeServiceUuid
@@ -129,7 +131,10 @@ fun ValuesScreen(
     var sendState by remember { mutableStateOf(ControlSendState()) }
     var commandInput by rememberSaveable { mutableStateOf("10") }
     var valueInput by rememberSaveable { mutableStateOf("01") }
+    var sequenceCounter by rememberSaveable { mutableIntStateOf(1) }
     var lastReceivedFrameHex by remember { mutableStateOf<String?>(null) }
+    var ackStatusMessage by remember { mutableStateOf<String?>(null) }
+    var hasReceivedAckForCurrentCommand by remember { mutableStateOf(false) }
 
     // Tracking states for abrupt distance reduction detection (< 1 second)
     var dragStartDistance by remember { mutableFloatStateOf(50f) }
@@ -363,6 +368,19 @@ fun ValuesScreen(
             override fun onDataReceived(data: ByteArray) {
                 val hex = com.example.prototipoeva3.bluetooth.frameToHex(data)
                 lastReceivedFrameHex = hex
+
+                val ackParsed = com.example.prototipoeva3.bluetooth.parseIncomingAckFrame(data)
+                if (ackParsed.isSuccess) {
+                    val ackResult = ackParsed.getOrThrow()
+                    ackStatusMessage = if (ackResult.isSuccess) {
+                        "✅ Comando 0x${"%02X".format(ackResult.command)} ejecutado en Arduino (ACK Recibido)"
+                    } else {
+                        "⚠️ Arduino rechazó el comando 0x${"%02X".format(ackResult.command)} (ACK Error)"
+                    }
+                    hasReceivedAckForCurrentCommand = true
+                    return
+                }
+
                 val parsed = com.example.prototipoeva3.bluetooth.parseIncomingSensorFrame(data)
                 parsed.getOrNull()?.let { sensorValue ->
                     handleDistanceUpdate(sensorValue.toFloat())
@@ -658,26 +676,41 @@ fun ValuesScreen(
                     val sendFrameAction: (String, String) -> Unit = { cmd, valStr ->
                         commandInput = cmd
                         valueInput = valStr
-                        val validationRes = buildControlFrameFromHex(cmd, valStr)
+                        val c = parseHexByte(cmd).getOrNull() ?: 0x10
+                        val v = parseHexByte(valStr).getOrNull() ?: 0x01
+                        val currentSeq = sequenceCounter
+                        sequenceCounter = (sequenceCounter + 1) % 256
+                        val secureFrameRes = buildSecureControlFrame(c, v, currentSeq)
                         val op = operationForHex(cmd, valStr)
                         val validation = canSend(
                             connectionState = connectionState,
-                            frameValidation = validationRes,
+                            frameValidation = secureFrameRes,
                             sending = sendState.status == ControlSendStatus.Sending,
                         )
                         if (validation == com.example.prototipoeva3.bluetooth.ControlSendValidation.Allowed &&
                             op != null
                         ) {
-                            val frame = validationRes.getOrThrow()
+                            val frame = secureFrameRes.getOrThrow()
                             sendState = reduceSendState(
                                 sendState,
                                 ControlSendEvent.SendStarted(frame, op),
                             )
+                            ackStatusMessage = "Esperando confirmación (ACK) del Arduino..."
+                            hasReceivedAckForCurrentCommand = false
+
                             if (!bleIoT.sendBytes(frame)) {
                                 sendState = reduceSendState(
                                     sendState,
                                     ControlSendEvent.SendFailed("Bluetooth no aceptó el envío"),
                                 )
+                                ackStatusMessage = "No se pudo enviar el comando por Bluetooth."
+                            } else {
+                                coroutineScope.launch {
+                                    delay(2500L)
+                                    if (!hasReceivedAckForCurrentCommand) {
+                                        ackStatusMessage = "⚠️ Alerta: El Arduino no respondió a la instrucción (ACK Timeout)"
+                                    }
+                                }
                             }
                         } else {
                             sendState = when (validation) {
@@ -755,6 +788,18 @@ fun ValuesScreen(
                                 Color(0xFF0D47A1)
                             },
                             fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    if (ackStatusMessage != null) {
+                        Text(
+                            text = ackStatusMessage!!,
+                            color = if (ackStatusMessage!!.contains("✅")) {
+                                Color(0xFF2E7D32)
+                            } else {
+                                Color(0xFFC62828)
+                            },
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.bodySmall,
                         )
                     }
                 }

@@ -4,31 +4,60 @@
 // ==========================================
 // DEFINICIÓN DE PINES EN PROTOBOARD
 // ==========================================
-// Sensor ultrasónico HC-SR04
 const int trigPin = 7; // Pin TRIG (Trigger - Salida)
 const int echoPin = 6; // Pin ECHO (Echo - Entrada)
 
-// LEDs indicadores
 const int ledVerde = 2;    // Zona segura (> 50 cm) -> Pin 2
 const int ledAmarillo = 3; // Zona precaución (10-50 cm) -> Pin 3
 const int ledRojo = 4;     // Zona peligro (<= 10 cm) -> Pin 4
 
-// Buzzer / Zumbador
 const int buzzerSignal = 5; // Señal de Buzzer -> Pin 5
+
+// ==========================================
+// OPTIMIZACIÓN DE CONSUMO DE ENERGÍA (RUBRICA 3.1.3.10)
+// ==========================================
+// 1. Transmisión BLE por Deltas: Solo transmite si la distancia cambia >= 2 cm
+// o al cumplir el tiempo Heartbeat (2000 ms) para mantener la presencia.
+const int UMBRAL_CAMBIO_DISTANCIA_CM = 2;
+const unsigned long INTERVALO_HEARTBEAT_MS = 2000;
+int ultimaDistanciaNotificada = -1;
+unsigned long ultimoHeartbeatMs = 0;
+
+// 2. Modo Reposo / Auto-Standby de Actuadores tras 5 segundos en Zona Segura
+const unsigned long TIEMPO_STANDBY_ACTUADORES_MS = 5000;
+unsigned long tiempoInicioZonaSeguraMs = 0;
+bool modoAhorroEnergiaActivo = false;
+
+// ==========================================
+// TEMPORIZADORES NO BLOQUEANTES (RUBRICA 3.1.3.8)
+// ==========================================
+const unsigned long INTERVALO_MEDICION_MS = 250;
+const unsigned long INTERVALO_SERIE_MS = 500;
+unsigned long ultimoEnvioMs = 0;
+unsigned long ultimoTiempoMedicion = 0;
+
+// Estado de efectos asíncronos (sin delay bloqueante)
+bool efectoLedsActivo = false;
+unsigned long tiempoInicioEfectoLeds = 0;
+
+bool pitidoBuzzerActivo = false;
+unsigned long tiempoFinPitidoBuzzer = 0;
 
 // Variables de medición
 int distancia = 100;
-
-int umbralVerde = 50;   // Mayor a 50 cm es Zona Segura (Verde)
-int umbralAmarillo = 10; // 10 a 50 cm es Zona de Precaución (Amarillo / Medio), <= 10 cm es Peligro (Rojo)
-
+int umbralVerde = 50;
+int umbralAmarillo = 10;
 bool sistemaActivo = false;
-unsigned long ultimoTiempoMedicion = 0;
 
 // ==========================================
-// BUFFER TEMPORAL DE DISTANCIAS
+// SEGURIDAD Y PROTECCIÓN ANTI-REPETICIÓN (RUBRICA 3.1.1.1)
 // ==========================================
-// Se conservan siempre las últimas cuatro mediciones, incluso sin teléfono conectado.
+const uint8_t CLAVE_EMPAREJAMIENTO = 0x2A;
+int ultimaSecuenciaRecibida = -1;
+
+// ==========================================
+// REPOSITORIO TEMPORAL OFFLINE LOCAL EN ARDUINO
+// ==========================================
 const int CAPACIDAD_BUFFER_DISTANCIAS = 4;
 int bufferDistancias[CAPACIDAD_BUFFER_DISTANCIAS];
 int indiceEscrituraDistancia = 0;
@@ -45,13 +74,13 @@ BLEService controlService("19B10000-E8F2-537E-4F6C-D104768A1214");
 BLECharacteristic controlCharacteristic(
   "19B10001-E8F2-537E-4F6C-D104768A1214",
   BLERead | BLEWrite,
-  4
+  8
 );
 
 BLECharacteristic distanceCharacteristic(
   "19B10002-E8F2-537E-4F6C-D104768A1214",
   BLERead | BLENotify,
-  4
+  8
 );
 
 void setup() {
@@ -81,15 +110,7 @@ void setup() {
 
   BLE.advertise();
   Serial.println("=================================================");
-  Serial.println("   CIRCUITO PROXIMIDAD Y CONTROL BLE LISTO       ");
-  Serial.println("=================================================");
-  Serial.println("CONFIGURACION DE PINES:");
-  Serial.println(" - TRIG: Pin 7");
-  Serial.println(" - ECHO: Pin 6");
-  Serial.println(" - LED VERDE: Pin 2");
-  Serial.println(" - LED AMARILLO: Pin 3");
-  Serial.println(" - LED ROJO: Pin 4");
-  Serial.println(" - BUZZER: Pin 5 (Patita + a Pin 5, - a GND)");
+  Serial.println(" CIRCUITO DE BAJO CONSUMO OPTIMIZADO BLE & AHORRO ");
   Serial.println("=================================================");
 }
 
@@ -101,23 +122,19 @@ int medirUnaMuestra() {
   digitalWrite(trigPin, LOW);
 
   long dur = pulseIn(echoPin, HIGH, 20000);
-  if (dur == 0) return 100; // Sin rebote = Espacio libre (Zona Segura 100 cm)
+  if (dur == 0) return 100;
   int cm = dur * 0.034 / 2;
 
-  // Para aparcamiento, cualquier distancia mayor a 55 cm se considera espacio libre seguro (100 cm)
-  // Esto elimina la inestabilidad del sensor ultrasónico cuando no hay obstáculos cercanos
-  if (cm > 55) {
-    return 100;
-  }
+  if (cm > 55) return 100;
   return constrain(cm, 0, 100);
 }
 
-// Filtro de Mediana con 3 Muestras para eliminar rebotes y picos de ruido del sensor
+// Filtro de Mediana de 3 Muestras para eliminar picos de ruido
 int medirDistanciaFiltrada() {
   int d1 = medirUnaMuestra();
-  delayMicroseconds(500);
+  delayMicroseconds(400);
   int d2 = medirUnaMuestra();
-  delayMicroseconds(500);
+  delayMicroseconds(400);
   int d3 = medirUnaMuestra();
 
   int minVal = min(d1, min(d2, d3));
@@ -126,10 +143,11 @@ int medirDistanciaFiltrada() {
 }
 
 void loop() {
+  const unsigned long ahora = millis();
   BLEDevice central = BLE.central();
   const bool conexionActual = central && central.connected();
 
-  // Detecta una nueva conexión y entrega el buffer pendiente en orden FIFO.
+  // Gestión de conexión/desconexión y vaciado de buffer offline
   if (conexionActual && !centralConectado) {
     centralConectado = true;
     Serial.println("Conexión con la app restablecida.");
@@ -139,48 +157,58 @@ void loop() {
     }
   }
 
-  // Detecta la pérdida de un enlace previamente establecido sin borrar mediciones.
   if (!conexionActual && centralConectado) {
     centralConectado = false;
     desconexionPendiente = true;
     sistemaActivo = false;
     apagarTodo();
-    Serial.println("Desconexión repentina detectada; datos conservados.");
+    Serial.println("Desconexión repentina; datos conservados en buffer local.");
   }
 
-  // Gestiona comandos únicamente cuando existe un central conectado.
+  // 1. Recepción y procesamiento de comandos desde Android
   if (conexionActual && controlCharacteristic.written()) {
     const int largo = controlCharacteristic.valueLength();
-    byte trama[4];
+    byte trama[8];
 
-    if (largo == 4) {
-      controlCharacteristic.readValue(trama, 4);
+    if (largo == 4 || largo == 5) {
+      controlCharacteristic.readValue(trama, largo);
       procesarTrama(trama, largo);
-    } else {
-      Serial.println("Trama RECHAZADA: largo incorrecto.");
     }
   }
 
-  // La medición y el almacenamiento continúan aunque no haya conexión BLE.
-  distancia = medirDistanciaFiltrada();
-  guardarDistancia(distancia);
+  // 2. Medición en período constante de 250 ms
+  if (ahora - ultimoEnvioMs >= INTERVALO_MEDICION_MS) {
+    ultimoEnvioMs = ahora;
+    distancia = medirDistanciaFiltrada();
+    guardarDistancia(distancia);
 
-  if (millis() - ultimoTiempoMedicion >= 500) {
-    ultimoTiempoMedicion = millis();
-    Serial.print("Sensor HC-SR04 (Filtrado) -> Distancia: ");
+    // Transmisión optimizada por deltas: envía solo si cambia >= 2 cm o por Heartbeat (2s)
+    if (conexionActual) {
+      const bool cambioSignificativo = abs(distancia - ultimaDistanciaNotificada) >= UMBRAL_CAMBIO_DISTANCIA_CM;
+      const bool tiempoHeartbeatVencido = (ahora - ultimoHeartbeatMs >= INTERVALO_HEARTBEAT_MS);
+
+      if (cambioSignificativo || tiempoHeartbeatVencido || ultimaDistanciaNotificada == -1) {
+        enviarDistancia();
+        ultimaDistanciaNotificada = distancia;
+        ultimoHeartbeatMs = ahora;
+      }
+    }
+  }
+
+  // Registro periódico en Monitor Serie cada 500 ms
+  if (ahora - ultimoTiempoMedicion >= INTERVALO_SERIE_MS) {
+    ultimoTiempoMedicion = ahora;
+    Serial.print("Sensor HC-SR04 -> Distancia: ");
     Serial.print(distancia);
     Serial.println(" cm");
   }
 
-  if (conexionActual) {
-    enviarDistancia();
-  }
+  // 3. Gestión de Actuadores y Modo Ahorro Energético (Auto-Standby)
+  actualizarEfectosNoBloqueantes(ahora);
 
-  if (sistemaActivo) {
-    actualizarActuadores();
+  if (sistemaActivo && !efectoLedsActivo) {
+    actualizarActuadoresProximidad(ahora);
   }
-
-  delay(120);
 }
 
 void guardarDistancia(int valor) {
@@ -190,7 +218,6 @@ void guardarDistancia(int valor) {
   if (cantidadDistanciasBuffer < CAPACIDAD_BUFFER_DISTANCIAS) {
     cantidadDistanciasBuffer++;
   } else {
-    // Buffer lleno: se descarta únicamente el dato más antiguo.
     indiceLecturaDistancia = (indiceLecturaDistancia + 1) % CAPACIDAD_BUFFER_DISTANCIAS;
   }
 }
@@ -198,34 +225,53 @@ void guardarDistancia(int valor) {
 void enviarDistanciasPendientes() {
   Serial.print("Enviando ");
   Serial.print(cantidadDistanciasBuffer);
-  Serial.println(" mediciones pendientes.");
+  Serial.println(" mediciones almacenadas offline.");
 
   for (int i = 0; i < cantidadDistanciasBuffer; i++) {
     const int indice = (indiceLecturaDistancia + i) % CAPACIDAD_BUFFER_DISTANCIAS;
     enviarDistanciaValor(bufferDistancias[indice]);
-    delay(20);
+    delay(15);
   }
 
   indiceLecturaDistancia = indiceEscrituraDistancia;
   cantidadDistanciasBuffer = 0;
 }
 
-void actualizarActuadores() {
+void actualizarActuadoresProximidad(unsigned long ahora) {
+  if (pitidoBuzzerActivo) return;
+
   if (distancia > umbralVerde) {
-    digitalWrite(ledVerde, HIGH);
-    digitalWrite(ledAmarillo, LOW);
-    digitalWrite(ledRojo, LOW);
-    noTone(buzzerSignal);
-    digitalWrite(buzzerSignal, LOW);
+    if (tiempoInicioZonaSeguraMs == 0) {
+      tiempoInicioZonaSeguraMs = ahora;
+      modoAhorroEnergiaActivo = false;
+    }
+
+    // Auto-Standby: Tras 5 segundos en zona segura, apaga LEDs para ahorrar batería
+    if (ahora - tiempoInicioZonaSeguraMs >= TIEMPO_STANDBY_ACTUADORES_MS) {
+      modoAhorroEnergiaActivo = true;
+      digitalWrite(ledVerde, LOW);
+      digitalWrite(ledAmarillo, LOW);
+      digitalWrite(ledRojo, LOW);
+      noTone(buzzerSignal);
+      digitalWrite(buzzerSignal, LOW);
+    } else {
+      digitalWrite(ledVerde, HIGH);
+      digitalWrite(ledAmarillo, LOW);
+      digitalWrite(ledRojo, LOW);
+      noTone(buzzerSignal);
+      digitalWrite(buzzerSignal, LOW);
+    }
   } else if (distancia > umbralAmarillo && distancia <= umbralVerde) {
+    tiempoInicioZonaSeguraMs = 0;
+    modoAhorroEnergiaActivo = false;
     digitalWrite(ledVerde, LOW);
     digitalWrite(ledAmarillo, HIGH);
     digitalWrite(ledRojo, LOW);
-    tone(buzzerSignal, 2000, 150);
+    tone(buzzerSignal, 2000, 100);
     digitalWrite(buzzerSignal, HIGH);
-    delay(100);
-    digitalWrite(buzzerSignal, LOW);
   } else {
+    tiempoInicioZonaSeguraMs = 0;
+    modoAhorroEnergiaActivo = false;
     digitalWrite(ledVerde, LOW);
     digitalWrite(ledAmarillo, LOW);
     digitalWrite(ledRojo, HIGH);
@@ -234,18 +280,67 @@ void actualizarActuadores() {
   }
 }
 
+void actualizarEfectosNoBloqueantes(unsigned long ahora) {
+  if (efectoLedsActivo) {
+    const unsigned long transcurrido = ahora - tiempoInicioEfectoLeds;
+    const int pasoActual = transcurrido / 180;
+
+    if (pasoActual >= 6) {
+      efectoLedsActivo = false;
+      if (!sistemaActivo) apagarTodo();
+    } else {
+      const bool encendido = (pasoActual % 2 == 0);
+      digitalWrite(ledVerde, encendido ? HIGH : LOW);
+      digitalWrite(ledAmarillo, encendido ? HIGH : LOW);
+      digitalWrite(ledRojo, encendido ? HIGH : LOW);
+    }
+  }
+
+  if (pitidoBuzzerActivo && ahora >= tiempoFinPitidoBuzzer) {
+    pitidoBuzzerActivo = false;
+    noTone(buzzerSignal);
+    digitalWrite(buzzerSignal, LOW);
+    if (!sistemaActivo) apagarTodo();
+  }
+}
+
 bool comprobarTrama(const byte trama[], int largo) {
-  if (largo != 4 || trama[0] != 0xA5) return false;
+  if ((largo != 4 && largo != 5) || trama[0] != 0xA5) return false;
   const byte comando = trama[1];
   const byte valor = trama[2];
   const bool comandoValido =
     (comando == 0x10 && (valor == 0x01 || valor == 0x02)) ||
     (comando == 0x11 && (valor == 0x01 || valor == 0x02));
-  return comandoValido && (trama[3] == (comando ^ valor));
+  if (!comandoValido) return false;
+
+  if (largo == 5) {
+    const byte secuencia = trama[3];
+    const byte firma = trama[4];
+    const byte firmaEsperada = comando ^ valor ^ secuencia ^ CLAVE_EMPAREJAMIENTO;
+    if (firma != firmaEsperada) return false;
+    if (ultimaSecuenciaRecibida != -1 && secuencia <= ultimaSecuenciaRecibida && !(secuencia == 0 && ultimaSecuenciaRecibida == 255)) {
+      return false;
+    }
+    ultimaSecuenciaRecibida = secuencia;
+  } else {
+    if (trama[3] != (comando ^ valor)) return false;
+  }
+  return true;
+}
+
+void enviarAck(byte comandoEjecutado, bool exito) {
+  const byte cabeceraAck = 0xA5;
+  const byte cmdAck = 0x06;
+  const byte estado = exito ? 0x00 : 0xFF;
+  const byte firma = cabeceraAck ^ cmdAck ^ comandoEjecutado ^ estado;
+  byte tramaAck[5] = { cabeceraAck, cmdAck, comandoEjecutado, estado, firma };
+
+  distanceCharacteristic.writeValue(tramaAck, 5);
 }
 
 void procesarTrama(const byte trama[], int largo) {
   if (!comprobarTrama(trama, largo)) {
+    enviarAck(trama[1], false);
     apagarTodo();
     return;
   }
@@ -256,41 +351,33 @@ void procesarTrama(const byte trama[], int largo) {
 
   if (comando == 0x10 && valor == 0x01) {
     sistemaActivo = true;
+    tiempoInicioZonaSeguraMs = millis();
     Serial.println("Funcion: ENCENDER CIRCUITO");
   } else if (comando == 0x10 && valor == 0x02) {
     sistemaActivo = false;
     apagarTodo();
     Serial.println("Funcion: APAGAR CIRCUITO");
   } else if (comando == 0x11 && valor == 0x01) {
-    parpadearLeds();
-    Serial.println("Funcion: PARPADEAR LEDS");
+    iniciarParpadeoLedsNoBloqueante();
+    Serial.println("Funcion: PARPADEAR LEDS (No Bloqueante)");
   } else if (comando == 0x11 && valor == 0x02) {
-    emitirPitido();
-    Serial.println("Funcion: EMITIR PITIDO");
+    iniciarPitidoBuzzerNoBloqueante();
+    Serial.println("Funcion: EMITIR PITIDO (No Bloqueante)");
   }
+
+  enviarAck(comando, true);
 }
 
-void parpadearLeds() {
-  for (int i = 0; i < 3; i++) {
-    digitalWrite(ledVerde, HIGH);
-    digitalWrite(ledAmarillo, HIGH);
-    digitalWrite(ledRojo, HIGH);
-    delay(180);
-    digitalWrite(ledVerde, LOW);
-    digitalWrite(ledAmarillo, LOW);
-    digitalWrite(ledRojo, LOW);
-    delay(180);
-  }
-  if (!sistemaActivo) apagarTodo();
+void iniciarParpadeoLedsNoBloqueante() {
+  efectoLedsActivo = true;
+  tiempoInicioEfectoLeds = millis();
 }
 
-void emitirPitido() {
+void iniciarPitidoBuzzerNoBloqueante() {
+  pitidoBuzzerActivo = true;
+  tiempoFinPitidoBuzzer = millis() + 1000;
   tone(buzzerSignal, 2000);
   digitalWrite(buzzerSignal, HIGH);
-  delay(1000);
-  noTone(buzzerSignal);
-  digitalWrite(buzzerSignal, LOW);
-  if (!sistemaActivo) apagarTodo();
 }
 
 void enviarDistancia() {
@@ -308,6 +395,10 @@ void enviarDistanciaValor(int valor) {
 }
 
 void apagarTodo() {
+  efectoLedsActivo = false;
+  pitidoBuzzerActivo = false;
+  modoAhorroEnergiaActivo = false;
+  tiempoInicioZonaSeguraMs = 0;
   digitalWrite(ledVerde, LOW);
   digitalWrite(ledAmarillo, LOW);
   digitalWrite(ledRojo, LOW);

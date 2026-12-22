@@ -104,4 +104,24 @@ class ControlProtocolTest {
         assertTrue(parseIncomingSensorFrame(badChecksum).isFailure)
         assertTrue(parseIncomingSensorFrame(shortFrame).isFailure)
     }
+
+    @Test
+    fun buildSecureControlFrameCreatesFiveBytesWithSequenceAndPairingKey() {
+        val frame = buildSecureControlFrame(0x10, 0x01, 1).getOrThrow()
+        assertEquals(5, frame.size)
+        assertEquals(0xA5.toByte(), frame[0])
+        assertEquals(0x10.toByte(), frame[1])
+        assertEquals(0x01.toByte(), frame[2])
+        assertEquals(1.toByte(), frame[3])
+        val expectedChecksum = (0x10 xor 0x01 xor 1 xor CONTROL_PAIRING_KEY).toByte()
+        assertEquals(expectedChecksum, frame[4])
+    }
+
+    @Test
+    fun parseIncomingSensorFrameParsesValidFiveByteSecureFrame() {
+        val checksum = calculateSecureChecksum(0x10, 20, 5)
+        val secureFrame = byteArrayOf(0xA5.toByte(), 0x10, 20, 5, checksum.toByte())
+        val distance = parseIncomingSensorFrame(secureFrame).getOrThrow()
+        assertEquals(20, distance)
+    }
 }
