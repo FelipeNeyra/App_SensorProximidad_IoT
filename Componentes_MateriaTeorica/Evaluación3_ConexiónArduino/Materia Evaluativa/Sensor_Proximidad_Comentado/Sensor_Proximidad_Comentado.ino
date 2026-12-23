@@ -16,38 +16,29 @@ const int buzzerSignal = 5; // Señal de Buzzer -> Pin 5
 // ==========================================
 // OPTIMIZACIÓN DE CONSUMO DE ENERGÍA (RUBRICA 3.1.3.10)
 // ==========================================
-// 1. Transmisión BLE por Deltas: Solo transmite si la distancia cambia >= 2 cm
-// o al cumplir el tiempo Heartbeat (2000 ms) para mantener la presencia.
 const int UMBRAL_CAMBIO_DISTANCIA_CM = 2;
 const unsigned long INTERVALO_HEARTBEAT_MS = 2000;
 int ultimaDistanciaNotificada = -1;
 unsigned long ultimoHeartbeatMs = 0;
 
-// 2. Modo Reposo / Auto-Standby de Actuadores tras 5 segundos en Zona Segura
+// Modo Reposo / Auto-Standby de Actuadores tras 5 segundos en Zona Segura
 const unsigned long TIEMPO_STANDBY_ACTUADORES_MS = 5000;
 unsigned long tiempoInicioZonaSeguraMs = 0;
 bool modoAhorroEnergiaActivo = false;
 
 // ==========================================
-// TEMPORIZADORES NO BLOQUEANTES (RUBRICA 3.1.3.8)
+// TEMPORIZADORES DE MEDICIÓN (RUBRICA 3.1.3.8)
 // ==========================================
 const unsigned long INTERVALO_MEDICION_MS = 250;
 const unsigned long INTERVALO_SERIE_MS = 500;
 unsigned long ultimoEnvioMs = 0;
 unsigned long ultimoTiempoMedicion = 0;
 
-// Estado de efectos asíncronos (sin delay bloqueante)
-bool efectoLedsActivo = false;
-unsigned long tiempoInicioEfectoLeds = 0;
-
-bool pitidoBuzzerActivo = false;
-unsigned long tiempoFinPitidoBuzzer = 0;
-
-// Variables de medición
-int distancia = 100;
+// Variables de estado del circuito
+int distancia = 0;
 int umbralVerde = 50;
 int umbralAmarillo = 10;
-bool sistemaActivo = false;
+bool sistemaActivo = false; // ENCENDIDO / APAGADO REAL
 
 // ==========================================
 // SEGURIDAD Y PROTECCIÓN ANTI-REPETICIÓN (RUBRICA 3.1.1.1)
@@ -110,7 +101,7 @@ void setup() {
 
   BLE.advertise();
   Serial.println("=================================================");
-  Serial.println(" CIRCUITO DE BAJO CONSUMO OPTIMIZADO BLE & AHORRO ");
+  Serial.println(" CIRCUITO SENSOR PROXIMIDAD Y CONTROL REAL BLE ");
   Serial.println("=================================================");
 }
 
@@ -150,6 +141,7 @@ void loop() {
   // Gestión de conexión/desconexión y vaciado de buffer offline
   if (conexionActual && !centralConectado) {
     centralConectado = true;
+    ultimaSecuenciaRecibida = -1;
     Serial.println("Conexión con la app restablecida.");
     if (desconexionPendiente) {
       enviarDistanciasPendientes();
@@ -162,7 +154,7 @@ void loop() {
     desconexionPendiente = true;
     sistemaActivo = false;
     apagarTodo();
-    Serial.println("Desconexión repentina; datos conservados en buffer local.");
+    Serial.println("Desconexión repentina; circuito APAGADO.");
   }
 
   // 1. Recepción y procesamiento de comandos desde Android
@@ -176,37 +168,32 @@ void loop() {
     }
   }
 
-  // 2. Medición en período constante de 250 ms
-  if (ahora - ultimoEnvioMs >= INTERVALO_MEDICION_MS) {
-    ultimoEnvioMs = ahora;
-    distancia = medirDistanciaFiltrada();
-    guardarDistancia(distancia);
+  // 2. Medición y envío BLE ÚNICAMENTE si el sistema está ENCENDIDO (sistemaActivo == true)
+  if (sistemaActivo) {
+    if (ahora - ultimoEnvioMs >= INTERVALO_MEDICION_MS) {
+      ultimoEnvioMs = ahora;
+      distancia = medirDistanciaFiltrada();
+      guardarDistancia(distancia);
 
-    // Transmisión optimizada por deltas: envía solo si cambia >= 2 cm o por Heartbeat (2s)
-    if (conexionActual) {
-      const bool cambioSignificativo = abs(distancia - ultimaDistanciaNotificada) >= UMBRAL_CAMBIO_DISTANCIA_CM;
-      const bool tiempoHeartbeatVencido = (ahora - ultimoHeartbeatMs >= INTERVALO_HEARTBEAT_MS);
+      if (conexionActual) {
+        const bool cambioSignificativo = abs(distancia - ultimaDistanciaNotificada) >= UMBRAL_CAMBIO_DISTANCIA_CM;
+        const bool tiempoHeartbeatVencido = (ahora - ultimoHeartbeatMs >= INTERVALO_HEARTBEAT_MS);
 
-      if (cambioSignificativo || tiempoHeartbeatVencido || ultimaDistanciaNotificada == -1) {
-        enviarDistancia();
-        ultimaDistanciaNotificada = distancia;
-        ultimoHeartbeatMs = ahora;
+        if (cambioSignificativo || tiempoHeartbeatVencido || ultimaDistanciaNotificada == -1) {
+          enviarDistancia();
+          ultimaDistanciaNotificada = distancia;
+          ultimoHeartbeatMs = ahora;
+        }
       }
     }
-  }
 
-  // Registro periódico en Monitor Serie cada 500 ms
-  if (ahora - ultimoTiempoMedicion >= INTERVALO_SERIE_MS) {
-    ultimoTiempoMedicion = ahora;
-    Serial.print("Sensor HC-SR04 -> Distancia: ");
-    Serial.print(distancia);
-    Serial.println(" cm");
-  }
+    if (ahora - ultimoTiempoMedicion >= INTERVALO_SERIE_MS) {
+      ultimoTiempoMedicion = ahora;
+      Serial.print("Sensor HC-SR04 (ENCENDIDO) -> Distancia: ");
+      Serial.print(distancia);
+      Serial.println(" cm");
+    }
 
-  // 3. Gestión de Actuadores y Modo Ahorro Energético (Auto-Standby)
-  actualizarEfectosNoBloqueantes(ahora);
-
-  if (sistemaActivo && !efectoLedsActivo) {
     actualizarActuadoresProximidad(ahora);
   }
 }
@@ -238,15 +225,12 @@ void enviarDistanciasPendientes() {
 }
 
 void actualizarActuadoresProximidad(unsigned long ahora) {
-  if (pitidoBuzzerActivo) return;
-
   if (distancia > umbralVerde) {
     if (tiempoInicioZonaSeguraMs == 0) {
       tiempoInicioZonaSeguraMs = ahora;
       modoAhorroEnergiaActivo = false;
     }
 
-    // Auto-Standby: Tras 5 segundos en zona segura, apaga LEDs para ahorrar batería
     if (ahora - tiempoInicioZonaSeguraMs >= TIEMPO_STANDBY_ACTUADORES_MS) {
       modoAhorroEnergiaActivo = true;
       digitalWrite(ledVerde, LOW);
@@ -280,30 +264,6 @@ void actualizarActuadoresProximidad(unsigned long ahora) {
   }
 }
 
-void actualizarEfectosNoBloqueantes(unsigned long ahora) {
-  if (efectoLedsActivo) {
-    const unsigned long transcurrido = ahora - tiempoInicioEfectoLeds;
-    const int pasoActual = transcurrido / 180;
-
-    if (pasoActual >= 6) {
-      efectoLedsActivo = false;
-      if (!sistemaActivo) apagarTodo();
-    } else {
-      const bool encendido = (pasoActual % 2 == 0);
-      digitalWrite(ledVerde, encendido ? HIGH : LOW);
-      digitalWrite(ledAmarillo, encendido ? HIGH : LOW);
-      digitalWrite(ledRojo, encendido ? HIGH : LOW);
-    }
-  }
-
-  if (pitidoBuzzerActivo && ahora >= tiempoFinPitidoBuzzer) {
-    pitidoBuzzerActivo = false;
-    noTone(buzzerSignal);
-    digitalWrite(buzzerSignal, LOW);
-    if (!sistemaActivo) apagarTodo();
-  }
-}
-
 bool comprobarTrama(const byte trama[], int largo) {
   if ((largo != 4 && largo != 5) || trama[0] != 0xA5) return false;
   const byte comando = trama[1];
@@ -318,9 +278,7 @@ bool comprobarTrama(const byte trama[], int largo) {
     const byte firma = trama[4];
     const byte firmaEsperada = comando ^ valor ^ secuencia ^ CLAVE_EMPAREJAMIENTO;
     if (firma != firmaEsperada) return false;
-    if (ultimaSecuenciaRecibida != -1 && secuencia <= ultimaSecuenciaRecibida && !(secuencia == 0 && ultimaSecuenciaRecibida == 255)) {
-      return false;
-    }
+    if (ultimaSecuenciaRecibida != -1 && secuencia == ultimaSecuenciaRecibida) return false;
     ultimaSecuenciaRecibida = secuencia;
   } else {
     if (trama[3] != (comando ^ valor)) return false;
@@ -350,34 +308,57 @@ void procesarTrama(const byte trama[], int largo) {
   Serial.println("Trama ACEPTADA");
 
   if (comando == 0x10 && valor == 0x01) {
+    // ENCENDER CIRCUITO: Activa lecturas de proximidad y notificaciones BLE
     sistemaActivo = true;
     tiempoInicioZonaSeguraMs = millis();
-    Serial.println("Funcion: ENCENDER CIRCUITO");
+    ultimaDistanciaNotificada = -1;
+    Serial.println("Funcion: ENCENDER CIRCUITO -> Medición activada");
   } else if (comando == 0x10 && valor == 0x02) {
+    // APAGAR CIRCUITO: Detiene sensor, apaga LEDs/Buzzer y envía 0 a la app
     sistemaActivo = false;
     apagarTodo();
-    Serial.println("Funcion: APAGAR CIRCUITO");
+    enviarDistanciaValor(0);
+    Serial.println("Funcion: APAGAR CIRCUITO -> Medición y notificaciones detenidas");
   } else if (comando == 0x11 && valor == 0x01) {
-    iniciarParpadeoLedsNoBloqueante();
-    Serial.println("Funcion: PARPADEAR LEDS (No Bloqueante)");
+    // PRUEBA DE LEDS: Hace parpadear los 3 LEDs (Verde, Amarillo, Rojo) de forma vistosa 4 veces
+    Serial.println("Funcion: PARPADEAR LEDS (Efecto de prueba)");
+    ejecutarParpadeoEfectivoLeds();
   } else if (comando == 0x11 && valor == 0x02) {
-    iniciarPitidoBuzzerNoBloqueante();
-    Serial.println("Funcion: EMITIR PITIDO (No Bloqueante)");
+    // PRUEBA DE BUZZER: Emite pitido claro por 1 segundo
+    Serial.println("Funcion: EMITIR PITIDO (Prueba Buzzer)");
+    ejecutarPitidoBuzzer();
   }
 
   enviarAck(comando, true);
 }
 
-void iniciarParpadeoLedsNoBloqueante() {
-  efectoLedsActivo = true;
-  tiempoInicioEfectoLeds = millis();
+// Efecto directo y garantizado de parpadeo de LEDs (4 parpadeos ON/OFF)
+void ejecutarParpadeoEfectivoLeds() {
+  for (int i = 0; i < 4; i++) {
+    digitalWrite(ledVerde, HIGH);
+    digitalWrite(ledAmarillo, HIGH);
+    digitalWrite(ledRojo, HIGH);
+    delay(200);
+    digitalWrite(ledVerde, LOW);
+    digitalWrite(ledAmarillo, LOW);
+    digitalWrite(ledRojo, LOW);
+    delay(200);
+  }
+  if (!sistemaActivo) {
+    apagarTodo();
+  }
 }
 
-void iniciarPitidoBuzzerNoBloqueante() {
-  pitidoBuzzerActivo = true;
-  tiempoFinPitidoBuzzer = millis() + 1000;
+// Emitir pitido de prueba en el Buzzer
+void ejecutarPitidoBuzzer() {
   tone(buzzerSignal, 2000);
   digitalWrite(buzzerSignal, HIGH);
+  delay(800);
+  noTone(buzzerSignal);
+  digitalWrite(buzzerSignal, LOW);
+  if (!sistemaActivo) {
+    apagarTodo();
+  }
 }
 
 void enviarDistancia() {
@@ -395,8 +376,6 @@ void enviarDistanciaValor(int valor) {
 }
 
 void apagarTodo() {
-  efectoLedsActivo = false;
-  pitidoBuzzerActivo = false;
   modoAhorroEnergiaActivo = false;
   tiempoInicioZonaSeguraMs = 0;
   digitalWrite(ledVerde, LOW);
